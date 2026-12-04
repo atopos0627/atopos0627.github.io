@@ -17,4 +17,4 @@
 - 联系邮箱：happydsz0627@gmail.com
 
 ## 文章
-- 暂无
+- 2021-10-28《NSA 力推的双椭圆曲线算法存在后门吗？》：从数字世界中的后门案例谈起，梳理 Dual_EC_DRBG 后门的发展脉络，并简述其原理与密码学算法安全问题。 https://ontic.top/posts/nsa-dual-ec-drbg/

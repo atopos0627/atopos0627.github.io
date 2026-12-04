@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="从数字世界中的后门案例、Dual_EC_DRBG 的发展脉络与原理，讨论双椭圆曲线算法后门。原文发表于 2021-10-28。">
+<title>NSA 力推的双椭圆曲线算法存在后门吗？ · happymaxszdeng</title>
+<link rel="canonical" href="https://ontic.top/posts/nsa-dual-ec-drbg/">
+<meta property="og:title" content="NSA 力推的双椭圆曲线算法存在后门吗？">
+<meta property="og:description" content="从数字世界中的后门案例、Dual_EC_DRBG 的发展脉络与原理，讨论双椭圆曲线算法后门。">
+<meta property="og:url" content="https://ontic.top/posts/nsa-dual-ec-drbg/">
+<meta property="og:type" content="article">
+<meta property="article:published_time" content="2021-10-28">
+<link rel="shortcut icon" href="/images/favicon.ico">
+<link rel="stylesheet" href="/assets/site.css">
+<style>.article .body img{width:auto!important;height:auto!important}</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"NSA 力推的双椭圆曲线算法存在后门吗？","datePublished":"2021-10-28","dateModified":"2021-10-28","author":{"@type":"Person","name":"happymaxszdeng"},"mainEntityOfPage":"https://ontic.top/posts/nsa-dual-ec-drbg/"}</script>
+</head>
+<body>
+<header class="top"><div class="in">
+<a class="brand" href="/">happymaxszdeng</a>
+<nav class="nav"><a href="/#write">What I Write</a><a href="/#build">What I Build</a><a href="/#think">What You Think</a><a href="/#about">About</a></nav>
+<div class="tools"><a href="mailto:happydsz0627@gmail.com" aria-label="Email"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V6a1 1 0 011-1zm1 2.3V17h16V7.3l-8 5.6-8-5.6zM5.6 7l6.4 4.5L18.4 7H5.6z"/></svg></a></div>
+</div></header>
+<main class="in article">
+<h1>NSA 力推的双椭圆曲线算法存在后门吗？</h1>
+<p class="date"><time datetime="2021-10-28">2021-10-28</time> · <a href="/categories/密码学/">密码学</a> · 标签：<a href="/tags/密码学/">密码学</a>、<a href="/tags/算法安全/">算法安全</a>、<a href="/tags/后门/">后门</a></p>
+<div class="card body">
+<p><strong>导语：密码学是信息安全的支撑，是网络通信与数据保密的重要保障。随着隐私计算、区块链等技术的发展，密码学将应用到更多的业务领域，其中的安全性对于数据包括数字资产的安全起到十分重要的作用。在不同业务场景下，如何确保底层密码学算法的安全性是互联网大厂面临的挑战之一。</strong></p>
+<h2 id="数字世界中的隐蔽后门">数字世界中的隐蔽后门</h2>
+<p>软件构建的网络世界中，后门可真不少，无论是芯片、编译器、操作系统、算法还是供应链攻击中。</p>
+<p>芯片方面有著名的Intel ME事件<sup>[1]</sup>，而据芯片内部人士爆料，芯片中MCU（微控制单元）用于测试芯片的后门几乎一定要有<sup>[2]</sup>。编译器方面有2015年的XcodeGhost后门<sup>[3]</sup>，而编译器后门的鼻祖是Ken Thompson（1943年出生），他因为发明了 Unix 操作系统和 C 语言，与 Dennis M. Riche 一起在1983年获得了图灵奖。据传，Ken Thompson总能进入贝尔实验室中安装了UNIX的电脑并获取最高权限，贝尔实验室的高手当然也不是吃素的，很快找到后门并修改代码重新编译了UNIX，而Thompson仍然轻而易举的拿到账户权限。实际上，后门不仅仅在UNIX代码中，更在编译UNIX的C编译器中，每次编译UNIX的代码，就自动生成后门代码。操作系统后门有著名的Linux后门<sup>[4]</sup>，2003年，有人试图在Linux内核的源代码中提交一个隐蔽的后门，仅改动了两行代码，最核心的一句是‘current-&gt;uid = 0’，非常不起眼，但能够使得攻击者给一个特定进程root权限。幸好这个后门后来被Linus Torvalds去除了，猜测这个后门来源于美国国家安全局（National Security Agency，简写为NSA），因为NSA曾经试图让Linus Torvalds在内核代码中植入后门。供应链攻击是APT（Advanced Persistent Threat，高级持续性威胁）攻击中常用的攻击方式，当网络钓鱼和渗透入侵无法攻破目标防御系统时，攻击者可能会倾向于使用供应链污染的方式去寻找其供应链环节中的薄弱点进行曲线攻击。影锤(ShadowHammer)事件<sup>[5]</sup>就是一个著名的例子，2019年3月，Kaspersky实验室称，全球最大的计算机制造商之一华硕在去年遭到了入侵，攻击者劫持了华硕的实时软件更新服务器并安装后门，本次攻击会针对特定MAC地址的用户计算机进行感染。类似这样的当然还有华硕的Plead事件，利用WebStorage软件在受害者的计算机上安装后门。</p>
+<p>可以看到，数字世界中的后门真不少，这些后门具有显著的共同特征：高度隐蔽，无论是芯片、编译器，还是供应链攻击中的后门，如果没有足够深入的信息安全知识和深入的分析检查，一般的软件工程师和用户是很难发现的。而说到隐蔽性，其中最隐蔽的后门可能是密码学中的双椭圆曲线后门了。</p>
+<h2 id="双椭圆曲线后门真的存在吗是nsa干的吗">双椭圆曲线后门真的存在吗，是NSA干的吗</h2>
+<p>NIST在2007年发布了确定性随机数产生器推荐标准SP800-90修订版。这是一个推荐性的标准，描述了一些产生随机比特流的方法，这些随机比特流可能被用于直接或者间接的产生随机数，并用于相关使用密码学的应用中。NIST SP800-90提供了4种标准算法：Hash_DRBG（基于SHA系列算法）、HMAC_DRBG（基于HMAC函数）、CTR_DRBG(基于分组密码函数AES)、Dual_EC_DRBG（基于椭圆曲线）。</p>
+<p>所谓的双椭圆曲线（Dual_EC_DRBG）后门，其实指的是一种随机数生成算法，即双椭圆曲线确定性随机比特生成器（Dual Elliptic Curve Deterministic Random Bit Generator，Dual_EC_DRBG），它是一种使用椭圆曲线密码学实现的密码学安全的伪随机数生成器（CSPRNG）。</p>
+<p>由于这个后门使用了非常深入的密码学/数学知识，一直保持低调存在不被人所知，密码学家在1997年至2007年期间，一直对此算法保持关注并提出了众多怀疑。直到2013年6月斯诺登将两份绝密资料交给《卫报》和《华盛顿邮报》，美国国家安全局和联邦调查局的秘密监控项目：“棱镜计划”被曝光在世人面前，这个后门才真正浮出水面。</p>
+<p>从Dual_EC_DRBG的维基百科<sup>[6]</sup>中，可以看到双椭圆曲线比较完整的时间线，简述其过程：早在1997年5月，Adam L. Young和Moti Yung就开始关注椭圆曲线后门，2004年6月，美国发布国家标准ANSI X9.82<sup>[7]</sup>，在标准的第三部分就包括了Dual_EC_DRBG；同年，RSA公司将该随机数生成算法作为其加密库BSAFE（提供C和Java版本）的默认算法；2007年微软的Dan Shumo和Niels Ferguson给出了一个非正式演讲《On the Possibility of a Back Door in the NIST SP800-90 Dual Ec Prng》<sup>[8]</sup>，演讲说明利用少量的输出可以完整的恢复EC-DRBG的内部状态从而完全预测随机数的所有输出；随后著名密码学家Bruce Schneier 基于微软学者的这项研究，发布文章 "Did NSA Put a Secret Backdoor in New Encryption Standard?"<sup>[9]</sup>。在这之后，就来到了关键节点，即2013年6月斯诺登向公众泄漏了NSA的秘密文件，同年9月，Bullrun计划被曝光，该计划旨在全世界范围内的软硬件中植入加密后门；同样在该年9月，纽约时报公开报道并证实了NSA在NIST发布的标准中植入双椭圆曲线后门<sup>[10]</sup>。随后有学者实际验证了该后门<sup>[11]</sup>，并应用到实际的攻击场景，发现RSA 的加密库BSAFE的C语言版本最容易被攻击，最终该后门被NIST撤销。</p>
+<p>有意思的是，比特币也使用了椭圆曲线来生成随机数，但是比特币创始人中本聪在2009年发明比特币的时采用了小众的secp256k1的曲线参数而不是有问题的secp256r1，神奇的躲过了这个密码学后门。</p>
+<h2 id="双椭圆曲线后门dual_ec_drbg原理简述">双椭圆曲线后门（Dual_EC_DRBG）原理简述</h2>
+<p>一句话解释，Dual_EC_DRBG后门是随机数生成算法后门，其数学基础是椭圆曲线，由于选择的参数存在关联性，从而可以反推随机数序列。</p>
+<p>（1） DRBG是什么？伪随机数生成器（PRNG）</p>
+<p>伪随机数生成器<sup>[12]</sup>（pseudo random number generator，PRNG），又被称为确定性随机比特生成器（deterministic random bit generator，DRBG），是一个生成数字序列的算法，其特性近似于随机数序列的特性。PRNG生成的序列并不是真随机，因此它完全由一个初始值决定，这个初始值被称为PRNG的随机种子（seed，但这个种子可能包含真随机数）。</p>
+<p>（2） PRNG/DRBG的一般结构</p>
+<p>如图所示，s表示PRNG的内部状态，r表示输出的随机数，f、g函数为单向函数，选择单向函数的目的是确保后一个状态无法反推前一个状态。</p>
+<p><img src="/assets/posts/nsa-dual-ec-drbg/figure-01-prng-structure.png" alt="PRNG/DRBG 的一般结构示意图" loading="lazy"></p>
+<p>（3）离散对数（DLP，Discrete Logarithm Problem）问题</p>
+<p>模算术：</p>
+<p><img src="/assets/posts/nsa-dual-ec-drbg/figure-02-modular-arithmetic.png" alt="模算术示例" loading="lazy"></p>
+<p>离散对数（DLP）问题：离散对数是一种基于同余运算和原根的一种对数运算。离散对数问题指的是：对于数较小时，计算ax ≡ b mod p中的整数x是容易的，如下所示，而对于数非常大的时候，计算整数x则相当困难。也就是说计算𝑎=𝑔𝑘是容易的，而计算𝑘=𝑙𝑜𝑔𝑔(𝑎)是困难的。</p>
+<p><img src="/assets/posts/nsa-dual-ec-drbg/figure-03-discrete-logarithm.png" alt="离散对数示例" loading="lazy"></p>
+<p>（4） 椭圆曲线离散对数（ECDLP，The Elliptic Curve Discrete Logarithm Problem）问题</p>
+<p>椭圆曲线加密，就是建立在椭圆曲线上几何操作定义的有限素数群上的DLP问题，简称ECDLP（Elliptic Curve Discrete logarithm Problem）。</p>
+<p>（5）Dual_EC_DRBG的安全性基础</p>
+<p>为了避免大量的专业讨论，简单描述Dual_EC_DRBG的安全性所在，Dual_EC_DRBG示意图如下图所示，其安全性取决于：已知R*Q，计算R*P的困难性，也就是说如果R*Q可以推出R*P，那么Dual_EC_DRBG的安全性就有问题。</p>
+<p><img src="/assets/posts/nsa-dual-ec-drbg/figure-04-dual-ec-security.png" alt="Dual_EC_DRBG 安全性示意图" loading="lazy"></p>
+<p>（6）Dual_EC_DRBG的后门</p>
+<p>如上所述，如果P和Q之间存在一种关系，比如Q = D*P，容易找到D的逆E，即P=E*Q，那么(R*Q)*E = R*(P*D)*E = R*P，也就是说，如果P和Q之间存在数学关系，那么从R*Q很容易计算R*P，根据（5）的分析，这也攻破了Dual_EC_DRBG算法。</p>
+<p>因此，P和Q之间是否存在数学关系就是后门所在，存在的数学关系就是其后门。</p>
+<h2 id="小结">小结</h2>
+<p>本文从数字世界的后门谈起，关注最隐蔽的后门：双椭圆曲线后门，梳理了该后门的发展脉络，简述了其原理。针对这类密码学算法后门，从以上分析中可以看到几点：1. 算法后门的植入方式非常隐蔽：NSA通过干预标准的制定来达到在算法中植入后门，很难发现；2. 算法后门影响面极大：由于后门存在于加密标准，无论是密码算法库，还是自己实现的算法，都会被广泛采用；3. 谨慎推测算法后门将一直存在：密码学专家对后门的研究提供了理论基础，真正促使后门曝光的还是斯诺登事件，因此，笔者谨慎推测当前数字世界中仍然存在如此隐蔽的后门，这就需要有责任感的密码学家共同努力。</p>
+<p>随着《数据安全法》、《个人信息保护法》等法律监管的背景下，不同的业务场景对数据安全的需求和重视程度都大大提高，密码学算法作为数据安全的核心组件，显得越来越重要，最近笔者就发现部分厂商的加密方案存在算法风险。那么在业务场景下，一方面，禁止采用没有经过多次测试的私有加密库；另一方面，对于公开加密库，也要保持谨慎态度，可以采用国密算法或公司内部发布的国密产品，并且需要通过密码测评。</p>
+<h2 id="参考文献">参考文献</h2>
+<p>[1] 芯片真的会有后门吗<a href="https://cloud.tencent.com/developer/article/1656266" target="_blank" rel="noopener">https://cloud.tencent.com/developer/article/1656266</a></p>
+<p>[2] CPU是否可能存在后门 <a href="https://www.zhihu.com/question/29268674" target="_blank" rel="noopener">https://www.zhihu.com/question/29268674</a></p>
+<p>[3] XcodeGhost <a href="https://zh.wikipedia.org/wiki/XcodeGhost%E9%A3%8E%E6%B3%A2" target="_blank" rel="noopener">https://zh.wikipedia.org/wiki/XcodeGhost%E9%A3%8E%E6%B3%A2</a></p>
+<p>[4] 揭秘！：2003年Linux后门事件 <a href="https://www.ytso.com/43693.html" target="_blank" rel="noopener">https://www.ytso.com/43693.html</a></p>
+<p>[5]影锤 (ShadowHammer)：利用华硕升级服务的供应链攻击预警 <a href="https://www.secrss.com/articles/9448" target="_blank" rel="noopener">https://www.secrss.com/articles/9448</a></p>
+<p>[6] Dual_EC_DRBG <a href="https://en.wikipedia.org/wiki/Dual_EC_DRBG" target="_blank" rel="noopener">https://en.wikipedia.org/wiki/Dual_EC_DRBG</a></p>
+<p>[7] ANSI X9.82: Part 3</p>
+<p><a href="https://webstore.ansi.org/preview-pages/ASCX9/preview_ANSI+X9.82-+Part+3-2007+(R2017).pdf" target="_blank" rel="noopener">https://webstore.ansi.org/preview-pages/ASCX9/preview_ANSI+X9.82-+Part+3-2007+(R2017).pdf</a></p>
+<p>[8] On the Possibility of a Back Door in the NIST SP800-90 Dual Ec Prng</p>
+<p><a href="http://rump2007.cr.yp.to/15-shumow.pdf" target="_blank" rel="noopener">http://rump2007.cr.yp.to/15-shumow.pdf</a></p>
+<p>[9] Did NSA Put a Secret Backdoor in New Encryption Standard?</p>
+<p><a href="https://www.wired.com/2007/11/securitymatters-1115/" target="_blank" rel="noopener">https://www.wired.com/2007/11/securitymatters-1115/</a></p>
+<p>[10] Government Announces Steps to Restore Confidence on Encryption Standards</p>
+<p><a href="https://bits.blogs.nytimes.com/2013/09/10/government-announces-steps-to-restore-confidence-on-encryption-standards" target="_blank" rel="noopener">https://bits.blogs.nytimes.com/2013/09/10/government-announces-steps-to-restore-confidence-on-encryption-standards</a></p>
+<p>[11] On the Practical Exploitability of Dual EC in TLS Implementations</p>
+<p><a href="https://www.usenix.org/system/files/conference/usenixsecurity14/sec14-paper-checkoway.pdf" target="_blank" rel="noopener">https://www.usenix.org/system/files/conference/usenixsecurity14/sec14-paper-checkoway.pdf</a></p>
+<p>[12]伪随机数生成器</p>
+<p><a href="https://zh.wikipedia.org/wiki/%E4%BC%AA%E9%9A%8F%E6%9C%BA%E6%95%B0%E7%94%9F%E6%88%90%E5%99%A8" target="_blank" rel="noopener">https://zh.wikipedia.org/wiki/%E4%BC%AA%E9%9A%8F%E6%9C%BA%E6%95%B0%E7%94%9F%E6%88%90%E5%99%A8</a></p>
+
+</div>
+<a class="back" href="/#write">← 返回文章列表</a>
+</main>
+<footer class="site in"><p>© 2026 happymaxszdeng · <a href="mailto:happydsz0627@gmail.com">happydsz0627@gmail.com</a></p></footer>
+</body>
+</html>

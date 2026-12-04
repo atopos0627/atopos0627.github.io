@@ -1,1 +1,17 @@
-[]
+[
+  {
+    "title": "NSA 力推的双椭圆曲线算法存在后门吗？",
+    "date": "2021-10-28",
+    "summary": "从数字世界中的后门案例谈起，梳理 Dual_EC_DRBG 后门的发展脉络，并简述其原理与密码学算法安全问题。",
+    "title_en": "Does the Dual Elliptic Curve Algorithm Promoted by the NSA Have a Backdoor?",
+    "summary_en": "Reviews backdoor cases in the digital world, traces the history of Dual_EC_DRBG, and outlines its mechanism and implications for cryptographic algorithm security. Chinese original.",
+    "category": "密码学",
+    "tags": [
+      "密码学",
+      "算法安全",
+      "后门"
+    ],
+    "link": "/posts/nsa-dual-ec-drbg/",
+    "slug": "nsa-dual-ec-drbg"
+  }
+]
