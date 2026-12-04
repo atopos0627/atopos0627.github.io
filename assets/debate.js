@@ -1,7 +1,8 @@
 // 辩论日报（What You Think）前端。后端是独立的 PocketBase，代码在 debate-backend/。
 // 用户内容一律用 textContent 渲染，不拼 HTML。
 (function () {
-  var API = 'https://hub.ontic.top';
+  // var API = 'https://hub.ontic.top'; // 原自动发布接口；启用后可填回此地址
+  var API = '';
   // 只在本机预览时允许用 ?debate_api= 指向本地后端；线上不接受，避免被人诱导把验证码发到别处
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
     var q = new URLSearchParams(location.search).get('debate_api');
@@ -14,6 +15,7 @@
   var T = {
     zh: {
       loading: '加载中…',
+      paused: '话题接口暂未启用，敬请期待。',
       offline: '暂时连不上辩论日报的服务器（网络线路不稳定），请稍后再试。', retry: '重试',
       noTopic: '今天的辩题还没发布，晚点再来看看。',
       daily: '辩论日报', poster: '生成分享海报',
@@ -43,6 +45,7 @@
     },
     en: {
       loading: 'Loading…',
+      paused: 'Topics feed is paused for now.',
       offline: "Can't reach the debate server right now (unstable network route). Please try again shortly.", retry: 'Retry',
       noTopic: "Today's motion hasn't been posted yet — check back later.",
       daily: 'Daily debate', poster: 'Share as poster',
@@ -314,6 +317,7 @@
 
   function render() {
     root.textContent = '';
+    if (state.status === 'paused') { root.appendChild(el('div', { 'class': 'card empty' }, [el('p', { text: t('paused') })])); return; }
     if (state.status === 'loading') { root.appendChild(el('div', { 'class': 'card empty' }, [el('p', { text: t('loading') })])); return; }
     if (state.status === 'offline') {
       root.appendChild(el('div', { 'class': 'card empty' }, [
@@ -428,6 +432,15 @@
 
   // 切换语言时重绘（静态文案靠 .t-zh/.t-en，动态文案靠这里）
   new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['data-lang'] });
+
+  if (!API) {
+    state.status = 'paused';
+    state.topics = [];
+    window.__debateTopics = [];
+    document.dispatchEvent(new CustomEvent('debate:topics', { detail: [] }));
+    render();
+    return;
+  }
 
   render();
   refreshAuth().then(loadTopics).then(render).then(posterFromHash);
