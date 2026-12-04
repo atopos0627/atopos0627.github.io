@@ -12,6 +12,14 @@ if (!!$.prototype.justifiedGallery) {
 
 $(document).ready(function() {
 
+  // Article sharing is isolated from the legacy theme and only loaded on article pages.
+  if (document.querySelector('.article .body, article.post [itemprop="articleBody"]')) {
+    var articleShare = document.createElement('script');
+    articleShare.src = '/assets/article-share.js';
+    articleShare.async = true;
+    document.head.appendChild(articleShare);
+  }
+
   /**
    * Shows the responsive navigation menu on mobile.
    */

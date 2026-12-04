@@ -171,5 +171,100 @@
     });
   }
 
-  window.onticPoster = { show: show };
+  function drawArticle(data, qrFactory) {
+    var cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    var ctx = cv.getContext('2d');
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = C.card; roundRect(ctx, 36, 36, W - 72, H - 72, 20); ctx.fill();
+    ctx.fillStyle = C.band; roundRect(ctx, 36, 36, W - 72, 180, 20); ctx.fill();
+    ctx.fillStyle = C.bandInk; ctx.font = 'bold 42px ' + FONT;
+    ctx.fillText(data.kind === 'quote' ? '划线分享' : '文章分享', PAD, 76);
+    ctx.fillStyle = C.bandInk; ctx.globalAlpha = .8; ctx.font = '30px ' + FONT;
+    ctx.fillText(data.date || '', PAD, 140); ctx.globalAlpha = 1;
+
+    var titleY = 264;
+    if (data.kind === 'quote') {
+      ctx.fillStyle = C.muted; ctx.font = 'bold 118px Georgia,serif'; ctx.fillText('“', PAD - 8, 250);
+      ctx.fillStyle = C.strong; ctx.font = 'bold 54px ' + FONT;
+      var quoteLines = wrap(ctx, data.quote, W - PAD * 2, 6);
+      var quoteY = 366;
+      quoteLines.forEach(function (line) { ctx.fillText(line, PAD, quoteY); quoteY += 68; });
+      ctx.fillStyle = C.muted; ctx.font = 'bold 118px Georgia,serif'; ctx.textAlign = 'right'; ctx.fillText('”', W - PAD, quoteY + 2); ctx.textAlign = 'left';
+      titleY = quoteY + 28;
+    } else {
+      ctx.fillStyle = C.strong; ctx.font = 'bold 64px ' + FONT;
+      var titleLines = wrap(ctx, data.title, W - PAD * 2, 3);
+      titleLines.forEach(function (line) { ctx.fillText(line, PAD, titleY); titleY += 92; });
+      ctx.fillStyle = C.muted; ctx.font = '32px ' + FONT; ctx.fillText(data.date || '', PAD, titleY + 12);
+      titleY += 88;
+      ctx.fillStyle = C.soft; ctx.font = '38px ' + FONT;
+      var summaryLines = wrap(ctx, data.summary, W - PAD * 2, 5);
+      summaryLines.forEach(function (line) { ctx.fillText(line, PAD, titleY); titleY += 58; });
+    }
+
+    if (data.kind === 'quote') {
+      ctx.fillStyle = C.soft; ctx.font = 'bold 34px ' + FONT;
+      wrap(ctx, '《' + data.title + '》 · ' + (data.date || ''), W - PAD * 2, 2).forEach(function (line, i) { ctx.fillText(line, PAD, titleY + i * 50); });
+    }
+
+    var qrBox = 244, by = H - 304, url = data.url;
+    ctx.fillStyle = C.line; ctx.fillRect(PAD, by - 28, W - PAD * 2, 2);
+    var qr = qrFactory(0, 'M'); qr.addData(url); qr.make();
+    var n = qr.getModuleCount(), quiet = 12, cell = Math.floor((qrBox - quiet * 2) / n), size = cell * n;
+    var qx = W - PAD - qrBox, off = Math.floor((qrBox - size) / 2);
+    ctx.fillStyle = C.card; roundRect(ctx, qx, by, qrBox, qrBox, 16); ctx.fill();
+    ctx.fillStyle = C.strong;
+    for (var r = 0; r < n; r++) for (var c = 0; c < n; c++)
+      if (qr.isDark(r, c)) ctx.fillRect(qx + off + c * cell, by + off + r * cell, cell, cell);
+    ctx.fillStyle = C.strong; ctx.font = 'bold 40px ' + FONT; ctx.fillText('扫码阅读原文', PAD, by + 28);
+    ctx.fillStyle = C.soft; ctx.font = '26px ' + FONT;
+    wrap(ctx, url, W - PAD * 2 - qrBox - 32, 4).forEach(function (line, i) { ctx.fillText(line, PAD, by + 92 + i * 40); });
+    ctx.fillStyle = C.muted; ctx.font = '32px ' + FONT; ctx.fillText('happymaxszdeng · ontic.top', PAD, H - 94);
+    return cv.toDataURL('image/png');
+  }
+
+  function showArticle(data) {
+    var body = el('div', { 'class': 'poster-body' }, [el('p', { 'class': 'fine', text: '正在生成分享图…' })]);
+    var ov;
+    function close() { ov.remove(); document.removeEventListener('keydown', esc); }
+    function esc(e) { if (e.key === 'Escape') close(); }
+    ov = el('div', { 'class': 'poster-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': '文章分享图预览',
+      onclick: function (e) { if (e.target === ov) close(); } }, [
+      el('div', { 'class': 'poster-box article-poster-box' }, [
+        el('div', { 'class': 'poster-head' }, [el('strong', { text: data.kind === 'quote' ? '划线分享图' : '文章分享图' }),
+          el('button', { type: 'button', 'class': 'btn', text: '关闭', onclick: close })]), body
+      ])
+    ]);
+    document.body.appendChild(ov);
+    document.addEventListener('keydown', esc);
+    var text = [data.title, data.summary, data.quote, data.date, data.url, '扫码阅读原文', 'happymaxszdeng'].join('');
+    Promise.all([loadQR(), loadFont(text)]).then(function (r) {
+      var src = drawArticle(data, r[0]);
+      var img = el('img', { src: src, alt: data.kind === 'quote' ? data.quote : data.title, 'class': 'poster-img' });
+      var actions = el('div', { 'class': 'article-poster-actions' }, [
+        el('a', { 'class': 'btn', href: src, download: 'article-share.png', text: '下载图片（PNG）' }),
+        el('button', { 'class': 'btn', type: 'button', text: '复制图片', onclick: function () {
+          if (!navigator.clipboard || !window.ClipboardItem) {
+            body.querySelector('.poster-hint').textContent = '当前浏览器不支持复制图片，请使用下载图片。';
+            return;
+          }
+          fetch(src).then(function (response) { return response.blob(); }).then(function (blob) {
+            return navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          }).then(function () { body.querySelector('.poster-hint').textContent = '图片已复制。'; })
+            .catch(function () { body.querySelector('.poster-hint').textContent = '复制失败，请使用下载图片。'; });
+        } })
+      ]);
+      body.textContent = '';
+      body.appendChild(img);
+      body.appendChild(actions);
+      body.appendChild(el('p', { 'class': 'fine poster-hint', text: '可下载 PNG，或复制后粘贴分享。' }));
+    }).catch(function () {
+      body.textContent = '';
+      body.appendChild(el('p', { 'class': 'msg err', text: '分享图生成失败，请稍后重试。' }));
+    });
+  }
+
+  window.onticPoster = { show: show, showArticle: showArticle };
 })();

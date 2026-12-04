@@ -200,6 +200,15 @@ html.js body:not([data-view="home"]) .band{display:none}
 .poster-img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px;-webkit-touch-callout:default}
 .poster-body .fine{font-size:13px;color:var(--muted);margin:10px 0}
 .poster-body .msg.err{color:var(--danger)}
+.article-share-controls{margin:-14px 0 20px}
+.article-share-button{font-size:14px;padding:5px 14px;color:var(--soft);border-color:var(--line)}
+.article-selection-button{position:fixed;z-index:60;font-size:14px;padding:5px 14px;box-shadow:0 3px 12px rgba(34,32,28,.16)}
+.article-selection-button[hidden]{display:none}
+.article-poster-box{max-width:500px}
+.article-poster-box .poster-img{max-height:calc(100vh - 225px);object-fit:contain;background:var(--bg)}
+.article-poster-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.article-poster-actions .btn{font-size:14px;padding:5px 12px}
+.article-share-notice{position:fixed;z-index:70;left:50%;bottom:24px;transform:translateX(-50%);max-width:calc(100vw - 32px);padding:9px 16px;border-radius:6px;background:var(--band);color:var(--band-ink);font-size:14px;box-shadow:0 3px 14px rgba(0,0,0,.18)}
 /* 游客发言 */
 .compose .modes{display:flex;gap:8px;margin:0 0 18px;flex-wrap:wrap}
 .compose .modes button{font:inherit;font-size:14px;color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 14px;cursor:pointer}
