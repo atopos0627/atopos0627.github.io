@@ -1,9 +1,9 @@
-# happymaxszdeng
+# max-KindAI
 
-> 个人主页。交换驱动进步。
+> max-KindAI 的个人主页。交换驱动进步。
 
 ## 简介
-安全行业从业者，不被定义的思考和实践者。Be Kind。
+我是max，安全行业从业20年，不被定义的思考者和实践者。I'm max — 20 years in security, an undefined thinker and practitioner. Be Kind.
 
 ## 辩论日报（What You Think）
 每天发布一个辩题，访客填个昵称（或用邮箱登录）就可以发表正方或反方观点，并写上依据：https://ontic.top/#think

@@ -7,9 +7,9 @@
     line: '#e7e3d8', pro: '#2f6f4f', proBg: '#eef5f0', con: '#9a3b2e', conBg: '#f8efec', card: '#ffffff' };
   var FONT = '"LXGW WenKai Screen","TsangerJinKai02",STKaiti,KaiTi,"PingFang SC","Helvetica Neue",Arial,sans-serif';
   var TX = {
-    zh: { daily: '辩论日报', pro: '正方', con: '反方', scan: '扫码，写下你的观点和依据', site: 'ontic.top · What You Think',
+    zh: { daily: '辩论日报', pro: '正方', con: '反方', scan: '扫码，写下你的观点和依据', site: 'max-KindAI · ontic.top',
       title: '分享海报', hint: '长按图片保存后发朋友圈；电脑上点“下载”。', dl: '下载', close: '关闭', fail: '海报生成失败，请稍后再试。' },
-    en: { daily: 'Daily debate', pro: 'For', con: 'Against', scan: 'Scan to share your view and grounds', site: 'ontic.top · What You Think',
+    en: { daily: 'Daily debate', pro: 'For', con: 'Against', scan: 'Scan to share your view and grounds', site: 'max-KindAI · ontic.top',
       title: 'Share poster', hint: 'Long-press the image to save it, or click Download.', dl: 'Download', close: 'Close', fail: "Couldn't create the poster. Try again later." }
   };
 
@@ -74,7 +74,7 @@
     ctx.fillStyle = C.bandInk;
     ctx.font = 'bold 52px ' + FONT; ctx.fillText(t.daily, PAD, 58);
     ctx.font = '34px ' + FONT; ctx.globalAlpha = .75; ctx.fillText(tp.date, PAD, 128); ctx.globalAlpha = 1;
-    ctx.textAlign = 'right'; ctx.font = '32px ' + FONT; ctx.fillText('happymaxszdeng', W - PAD, 72); ctx.textAlign = 'left';
+    ctx.textAlign = 'right'; ctx.font = '32px ' + FONT; ctx.fillText('max-KindAI', W - PAD, 72); ctx.textAlign = 'left';
 
     var inner = W - PAD * 2, top = 270;
     var gap = 32, bw = (inner - gap) / 2, bh = 200;
@@ -158,7 +158,7 @@
     document.body.appendChild(ov);
     document.addEventListener('keydown', esc);
 
-    var text = [tp.title, tp.background, tp.pro_label, tp.con_label, tp.date, t.daily, t.pro, t.con, t.scan, t.site, 'happymaxszdeng'].join('');
+    var text = [tp.title, tp.background, tp.pro_label, tp.con_label, tp.date, t.daily, t.pro, t.con, t.scan, t.site, 'max-KindAI'].join('');
     Promise.all([loadQR(), loadFont(text)]).then(function (r) {
       var src = draw(tp, L, r[0]);
       body.textContent = '';
@@ -221,7 +221,7 @@
     ctx.fillStyle = C.strong; ctx.font = 'bold 40px ' + FONT; ctx.fillText('扫码阅读原文', PAD, by + 28);
     ctx.fillStyle = C.soft; ctx.font = '26px ' + FONT;
     wrap(ctx, url, W - PAD * 2 - qrBox - 32, 4).forEach(function (line, i) { ctx.fillText(line, PAD, by + 92 + i * 40); });
-    ctx.fillStyle = C.muted; ctx.font = '32px ' + FONT; ctx.fillText('happymaxszdeng · ontic.top', PAD, H - 94);
+    ctx.fillStyle = C.muted; ctx.font = '32px ' + FONT; ctx.fillText('max-KindAI · ontic.top', PAD, H - 94);
     return cv.toDataURL('image/png');
   }
 
@@ -239,7 +239,7 @@
     ]);
     document.body.appendChild(ov);
     document.addEventListener('keydown', esc);
-    var text = [data.title, data.summary, data.quote, data.date, data.url, '扫码阅读原文', 'happymaxszdeng'].join('');
+    var text = [data.title, data.summary, data.quote, data.date, data.url, '扫码阅读原文', 'max-KindAI'].join('');
     Promise.all([loadQR(), loadFont(text)]).then(function (r) {
       var src = drawArticle(data, r[0]);
       var img = el('img', { src: src, alt: data.kind === 'quote' ? data.quote : data.title, 'class': 'poster-img' });
