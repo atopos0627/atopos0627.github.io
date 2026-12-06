@@ -12,12 +12,22 @@ if (!!$.prototype.justifiedGallery) {
 
 $(document).ready(function() {
 
-  // Article sharing is isolated from the legacy theme and only loaded on article pages.
+  // Article sharing & engagement are isolated from the legacy theme and only loaded on article pages.
   if (document.querySelector('.article .body, article.post [itemprop="articleBody"]')) {
     var articleShare = document.createElement('script');
     articleShare.src = '/assets/article-share.js';
     articleShare.async = true;
     document.head.appendChild(articleShare);
+
+    var siteConfig = document.createElement('script');
+    siteConfig.src = '/assets/site-config.js';
+    siteConfig.onload = function () {
+      var articleEngage = document.createElement('script');
+      articleEngage.src = '/assets/article-engage.js';
+      articleEngage.async = true;
+      document.head.appendChild(articleEngage);
+    };
+    document.head.appendChild(siteConfig);
   }
 
   /**
