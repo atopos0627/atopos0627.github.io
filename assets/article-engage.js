@@ -22,7 +22,7 @@
   function trackArticleVisit() {
     if (typeof fetch !== 'function') return;
     try {
-      fetch('https://api.ontic.top/api/custom/track-visit', {
+      fetch('https://new.ontic.top/api/custom/track-visit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ path: window.location.pathname, referrer: document.referrer || '' }),

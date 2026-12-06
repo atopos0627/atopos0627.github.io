@@ -185,7 +185,7 @@ def test_pocketbase_site_visits_8d_aggregation_and_ip_dedup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _clear_all_analytics_env(monkeypatch, tmp_path)
-    monkeypatch.setenv("ONTIC_PB_URL", "https://api.ontic.top")
+    monkeypatch.setenv("ONTIC_PB_URL", "https://new.ontic.top")
     monkeypatch.setenv("ONTIC_PB_ADMIN_EMAIL", "admin@ontic.top")
     monkeypatch.setenv("ONTIC_PB_ADMIN_PASSWORD", "super-secret-password")
 
@@ -585,7 +585,7 @@ def test_ops_py_dynamic_tunnel_fallback_and_cleanup(
     monkeypatch.setattr(oar, "_http_json_request", fake_http)
 
     res = oar.fetch_pocketbase_site_visits(
-        {"pb_url": "https://api.ontic.top", "pb_token": "tok"},
+        {"pb_url": "https://new.ontic.top", "pb_token": "tok"},
         "2026-11-29",
         "2026-12-06",
     )
@@ -702,7 +702,7 @@ def test_ecs_8202_ssh_tunnel_creation_health_check_and_cleanup(
     monkeypatch.setattr(oar, "_http_json_request", fake_http)
 
     res = oar.fetch_pocketbase_site_visits(
-        {"pb_url": "https://api.ontic.top", "pb_token": "tok"},
+        {"pb_url": "https://new.ontic.top", "pb_token": "tok"},
         "2026-11-29",
         "2026-12-06",
     )
@@ -749,6 +749,6 @@ def test_ecs_8202_ssh_tunnel_failure_falls_back_to_ops_py(
     )
     monkeypatch.setenv("ONTIC_OPS_PY", str(fake_ops))
 
-    resolved_url, handle = oar.resolve_pocketbase_url("https://api.ontic.top")
+    resolved_url, handle = oar.resolve_pocketbase_url("https://new.ontic.top")
     assert resolved_url == "http://127.0.0.1:18190"
     oar._cleanup_tunnel_handle(handle)

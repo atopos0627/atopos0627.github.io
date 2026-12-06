@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 CLOUDFLARE_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
-DEFAULT_PB_URL = "https://api.ontic.top"
+DEFAULT_PB_URL = "https://new.ontic.top"
 KC_PB_SERVICES = ("ontic-ops/hub-superuser", "ontic-ops/floorplan-superuser")
 KC_RESEND_SERVICE = "ontic-ops/resend-api-key"
 RESEND_API_URL = "https://api.resend.com/emails"
