@@ -1,4 +1,4 @@
-// Article engagement module: Giscus comments, WeChat tipping modal, visit tracking, and conditional Cloudflare Web Analytics.
+// Article engagement module: static local comments, WeChat tipping modal, visit tracking, and conditional Cloudflare Web Analytics.
 (function () {
   var cfg = window.ONTIC_SITE_CONFIG || {};
 
@@ -52,9 +52,18 @@
       '.engage-tip-copy{margin:0;color:#4a4e55;font-size:14px;line-height:1.6}',
       '.engage-btn{display:inline-block;font:inherit;font-size:14px;border:1px solid #24292f;color:#24292f;background:#fff;border-radius:6px;padding:7px 16px;cursor:pointer;text-decoration:none}',
       '.engage-btn:hover{background:#24292f;color:#fff}',
-      '.engage-section-title{margin:0 0 12px;font-size:18px;font-weight:700;color:#24292f}',
-      '.engage-comments-empty{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}',
+      '.engage-section-title{margin:0;font-size:18px;font-weight:700;color:#24292f}',
+      '.engage-comments-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #e7e3d8}',
       '.engage-comments-msg{margin:0;color:#4a4e55;font-size:14px}',
+      '.engage-comment-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}',
+      '.engage-comment-item{padding:14px 16px;background:#fbfaf6;border:1px solid #e7e3d8;border-radius:8px}',
+      '.engage-comment-meta{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}',
+      '.engage-comment-author{font-weight:700;font-size:14px;color:#24292f}',
+      '.engage-comment-date{font-size:12px;color:#7d786e;font-variant-numeric:tabular-nums}',
+      '.engage-comment-body{margin:0;font-size:14px;line-height:1.7;color:rgba(36,41,47,.9);white-space:pre-wrap;overflow-wrap:anywhere}',
+      '.engage-reply-list{margin-top:12px;padding-left:14px;border-left:2px solid #e7e3d8;display:flex;flex-direction:column;gap:10px}',
+      '.engage-reply-card{background:#fff;border:1px solid #e7e3d8;border-radius:6px;padding:10px 14px}',
+      '.engage-reply-badge{display:inline-block;margin-left:6px;font-size:11px;font-weight:500;color:#2f6f4f;background:#eef5f0;border-radius:4px;padding:0 6px;vertical-align:1px}',
       '.engage-modal-overlay{position:fixed;inset:0;z-index:80;background:rgba(20,18,15,.58);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}',
       '.engage-modal{background:#fff;border:1px solid #e7e3d8;border-radius:10px;width:100%;max-width:400px;max-height:calc(100vh - 32px);overflow-y:auto;padding:22px 24px;box-sizing:border-box;color:rgba(36,41,47,.9)}',
       '.engage-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}',
@@ -182,66 +191,153 @@
     tipBtn.addEventListener('click', openTipModal);
   }
 
-  // 4. Giscus comments section with graceful degradation.
-  var giscusCfg = cfg.giscus || {};
-  var repo = typeof giscusCfg.repo === 'string' ? giscusCfg.repo.trim() : '';
-  var repoId = typeof giscusCfg.repoId === 'string' ? giscusCfg.repoId.trim() : '';
-  var categoryId = typeof giscusCfg.categoryId === 'string' ? giscusCfg.categoryId.trim() : '';
+  // 4. Static local comments section.
+  function extractArticleSlug(pathname) {
+    var clean = String(pathname || '').replace(/\/index\.html$/i, '').replace(/\/+$/, '');
+    var match = clean.match(/^\/posts\/([a-z0-9-]+)$/);
+    return match ? match[1] : '';
+  }
+
+  function createMetaRow(authorName, dateText, badgeText) {
+    var meta = document.createElement('div');
+    meta.className = 'engage-comment-meta';
+
+    var authorWrap = document.createElement('span');
+    var authorEl = document.createElement('span');
+    authorEl.className = 'engage-comment-author';
+    authorEl.textContent = authorName;
+    authorWrap.appendChild(authorEl);
+
+    if (badgeText) {
+      var badge = document.createElement('span');
+      badge.className = 'engage-reply-badge';
+      badge.textContent = badgeText;
+      authorWrap.appendChild(badge);
+    }
+
+    var dateEl = document.createElement('time');
+    dateEl.className = 'engage-comment-date';
+    dateEl.textContent = dateText || '';
+    if (dateText) dateEl.setAttribute('datetime', dateText);
+
+    meta.appendChild(authorWrap);
+    meta.appendChild(dateEl);
+    return meta;
+  }
+
+  var commentsCfg = cfg.comments || {};
+  var commentEmail = (typeof commentsCfg.email === 'string' && commentsCfg.email.trim())
+    ? commentsCfg.email.trim()
+    : 'happydsz@126.com';
+  var defaultReplyAuthor = (typeof commentsCfg.replyAuthor === 'string' && commentsCfg.replyAuthor.trim())
+    ? commentsCfg.replyAuthor.trim()
+    : 'max-KindAI';
+
+  var slug = extractArticleSlug(window.location.pathname);
+  var headingEl = article.querySelector('h1');
+  var articleTitle = (headingEl && headingEl.textContent.trim()) || document.title || slug || 'ontic.top';
 
   var commentCard = document.createElement('section');
   commentCard.className = 'card engage-card engage-comments';
   commentCard.id = 'comments';
   commentCard.setAttribute('aria-label', '文章评论');
 
+  var commentHead = document.createElement('div');
+  commentHead.className = 'engage-comments-head';
+
   var commentTitle = document.createElement('h2');
   commentTitle.className = 'engage-section-title';
-  commentTitle.textContent = '文章评论';
-  commentCard.appendChild(commentTitle);
+  commentTitle.textContent = '评论（0）';
 
-  if (repo && repoId && categoryId) {
-    var giscusContainer = document.createElement('div');
-    giscusContainer.className = 'giscus';
-    commentCard.appendChild(giscusContainer);
+  var mailBtn = document.createElement('a');
+  mailBtn.className = 'btn engage-btn engage-mail-btn';
+  mailBtn.href = 'mailto:' + commentEmail + '?subject=' + encodeURIComponent('评论文章：' + articleTitle);
+  mailBtn.textContent = '写信留言';
 
-    var giscusScript = document.createElement('script');
-    giscusScript.src = 'https://giscus.app/client.js';
-    giscusScript.setAttribute('data-repo', repo);
-    giscusScript.setAttribute('data-repo-id', repoId);
-    giscusScript.setAttribute('data-category', giscusCfg.category || 'Announcements');
-    giscusScript.setAttribute('data-category-id', categoryId);
-    giscusScript.setAttribute('data-mapping', giscusCfg.mapping || 'pathname');
-    giscusScript.setAttribute('data-strict', '0');
-    giscusScript.setAttribute('data-reactions-enabled', '1');
-    giscusScript.setAttribute('data-emit-metadata', '0');
-    giscusScript.setAttribute('data-input-position', 'top');
-    giscusScript.setAttribute('data-theme', giscusCfg.theme || 'light');
-    giscusScript.setAttribute('data-lang', giscusCfg.lang || 'zh-CN');
-    giscusScript.setAttribute('crossorigin', 'anonymous');
-    giscusScript.async = true;
-    commentCard.appendChild(giscusScript);
-  } else {
-    var emptyWrap = document.createElement('div');
-    emptyWrap.className = 'engage-comments-empty';
+  commentHead.appendChild(commentTitle);
+  commentHead.appendChild(mailBtn);
+  commentCard.appendChild(commentHead);
 
-    var emptyMsg = document.createElement('p');
-    emptyMsg.className = 'engage-comments-msg';
-    emptyMsg.textContent = '评论区即将开放，欢迎通过 GitHub Discussions 交流';
+  var commentBodyWrap = document.createElement('div');
+  commentBodyWrap.className = 'engage-comments-body';
+  commentCard.appendChild(commentBodyWrap);
 
-    var discussionsUrl = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
-      ? 'https://github.com/' + repo + '/discussions'
-      : 'https://github.com/atopos0627/atopos0627.github.io/discussions';
+  function renderComments(items) {
+    var list = Array.isArray(items) ? items : [];
+    while (commentBodyWrap.firstChild) {
+      commentBodyWrap.removeChild(commentBodyWrap.firstChild);
+    }
+    commentTitle.textContent = '评论（' + list.length + '）';
 
-    var discussionsLink = document.createElement('a');
-    discussionsLink.className = 'btn engage-btn engage-discussions-link';
-    discussionsLink.href = discussionsUrl;
-    discussionsLink.target = '_blank';
-    discussionsLink.rel = 'noopener noreferrer';
-    discussionsLink.textContent = '前往 GitHub Discussions →';
+    if (list.length === 0) {
+      var emptyMsg = document.createElement('p');
+      emptyMsg.className = 'engage-comments-msg';
+      emptyMsg.textContent = '暂无评论，欢迎通过邮件分享你的想法';
+      commentBodyWrap.appendChild(emptyMsg);
+      return;
+    }
 
-    emptyWrap.appendChild(emptyMsg);
-    emptyWrap.appendChild(discussionsLink);
-    commentCard.appendChild(emptyWrap);
+    var ul = document.createElement('ul');
+    ul.className = 'engage-comment-list';
+
+    for (var i = 0; i < list.length; i += 1) {
+      var item = list[i] || {};
+      var li = document.createElement('li');
+      li.className = 'engage-comment-item';
+      if (item.id) li.setAttribute('data-comment-id', String(item.id));
+
+      li.appendChild(createMetaRow(item.author || '匿名读者', item.date || '', ''));
+
+      var bodyP = document.createElement('p');
+      bodyP.className = 'engage-comment-body';
+      bodyP.textContent = item.content || '';
+      li.appendChild(bodyP);
+
+      if (Array.isArray(item.replies) && item.replies.length > 0) {
+        var repliesWrap = document.createElement('div');
+        repliesWrap.className = 'engage-reply-list';
+
+        for (var j = 0; j < item.replies.length; j += 1) {
+          var reply = item.replies[j] || {};
+          var replyCard = document.createElement('div');
+          replyCard.className = 'engage-reply-card';
+
+          replyCard.appendChild(
+            createMetaRow(reply.author || defaultReplyAuthor, reply.date || '', '作者')
+          );
+
+          var replyP = document.createElement('p');
+          replyP.className = 'engage-comment-body';
+          replyP.textContent = reply.content || '';
+          replyCard.appendChild(replyP);
+
+          repliesWrap.appendChild(replyCard);
+        }
+
+        li.appendChild(repliesWrap);
+      }
+
+      ul.appendChild(li);
+    }
+
+    commentBodyWrap.appendChild(ul);
   }
 
   insertIntoArticle(commentCard);
+
+  if (slug && typeof fetch === 'function') {
+    fetch('/data/comments/' + encodeURIComponent(slug) + '.json', { credentials: 'same-origin' })
+      .then(function (resp) {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        return resp.json();
+      })
+      .then(function (data) {
+        renderComments(data && data.comments);
+      })
+      .catch(function () {
+        renderComments([]);
+      });
+  } else {
+    renderComments([]);
+  }
 })();
