@@ -8,7 +8,6 @@ window.ONTIC_SITE_CONFIG = {
     wechatQr: "/assets/tip-wechat.jpg"
   },
   comments: {
-    email: "happydsz@126.com",
     replyAuthor: "max-KindAI"
   },
   analytics: {

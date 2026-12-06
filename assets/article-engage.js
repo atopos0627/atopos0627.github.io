@@ -54,16 +54,30 @@
       '.engage-btn:hover{background:#24292f;color:#fff}',
       '.engage-section-title{margin:0;font-size:18px;font-weight:700;color:#24292f}',
       '.engage-comments-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #e7e3d8}',
+      '.engage-comment-form{display:flex;flex-direction:column;gap:12px;margin-bottom:20px;padding-bottom:18px;border-bottom:1px solid #e7e3d8}',
+      '.engage-field{display:flex;flex-direction:column;gap:4px}',
+      '.engage-label{font-size:13px;color:#4a4e55}',
+      '.engage-input,.engage-textarea{width:100%;font:inherit;font-size:14px;line-height:1.6;color:rgba(36,41,47,.9);background:#fbfaf6;border:1px solid #e7e3d8;border-radius:6px;padding:8px 12px;box-sizing:border-box}',
+      '.engage-input:focus,.engage-textarea:focus{outline:none;border-color:#24292f;background:#fff}',
+      '.engage-textarea{resize:vertical;min-height:84px}',
+      '.engage-form-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}',
+      '.engage-form-hint{margin:0;font-size:12px;color:#7d786e}',
+      '.engage-form-msg{margin:0;font-size:13px;color:#9a3b2e}',
+      '.engage-form-msg:empty{display:none}',
       '.engage-comments-msg{margin:0;color:#4a4e55;font-size:14px}',
       '.engage-comment-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}',
       '.engage-comment-item{padding:14px 16px;background:#fbfaf6;border:1px solid #e7e3d8;border-radius:8px}',
       '.engage-comment-meta{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}',
+      '.engage-comment-right{display:inline-flex;align-items:baseline;gap:10px}',
       '.engage-comment-author{font-weight:700;font-size:14px;color:#24292f}',
       '.engage-comment-date{font-size:12px;color:#7d786e;font-variant-numeric:tabular-nums}',
+      '.engage-comment-delete{font:inherit;font-size:12px;color:#7d786e;background:none;border:none;padding:0;cursor:pointer}',
+      '.engage-comment-delete:hover{color:#9a3b2e;text-decoration:underline}',
       '.engage-comment-body{margin:0;font-size:14px;line-height:1.7;color:rgba(36,41,47,.9);white-space:pre-wrap;overflow-wrap:anywhere}',
       '.engage-reply-list{margin-top:12px;padding-left:14px;border-left:2px solid #e7e3d8;display:flex;flex-direction:column;gap:10px}',
       '.engage-reply-card{background:#fff;border:1px solid #e7e3d8;border-radius:6px;padding:10px 14px}',
       '.engage-reply-badge{display:inline-block;margin-left:6px;font-size:11px;font-weight:500;color:#2f6f4f;background:#eef5f0;border-radius:4px;padding:0 6px;vertical-align:1px}',
+      '.engage-local-badge{display:inline-block;margin-left:6px;font-size:11px;font-weight:500;color:#4a4e55;background:#f5f4ed;border:1px solid #e7e3d8;border-radius:4px;padding:0 6px;vertical-align:1px}',
       '.engage-modal-overlay{position:fixed;inset:0;z-index:80;background:rgba(20,18,15,.58);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}',
       '.engage-modal{background:#fff;border:1px solid #e7e3d8;border-radius:10px;width:100%;max-width:400px;max-height:calc(100vh - 32px);overflow-y:auto;padding:22px 24px;box-sizing:border-box;color:rgba(36,41,47,.9)}',
       '.engage-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}',
@@ -191,14 +205,69 @@
     tipBtn.addEventListener('click', openTipModal);
   }
 
-  // 4. Static local comments section.
+  // 4. Direct in-page comments (static JSON + browser localStorage).
+  var STORAGE_PREFIX = 'ontic_local_comments_';
+  var MAX_AUTHOR_LEN = 32;
+  var MAX_CONTENT_LEN = 1000;
+
   function extractArticleSlug(pathname) {
     var clean = String(pathname || '').replace(/\/index\.html$/i, '').replace(/\/+$/, '');
     var match = clean.match(/^\/posts\/([a-z0-9-]+)$/);
     return match ? match[1] : '';
   }
 
-  function createMetaRow(authorName, dateText, badgeText) {
+  function getStorageKey(articleSlug, pathname) {
+    if (articleSlug) return STORAGE_PREFIX + articleSlug;
+    var normalized = String(pathname || '')
+      .replace(/\/index\.html$/i, '')
+      .replace(/^\/+|\/+$/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_');
+    return STORAGE_PREFIX + (normalized || 'page');
+  }
+
+  function formatLocalDate(dateObj) {
+    var y = dateObj.getFullYear();
+    var m = String(dateObj.getMonth() + 1);
+    var d = String(dateObj.getDate());
+    return y + '-' + (m.length < 2 ? '0' + m : m) + '-' + (d.length < 2 ? '0' + d : d);
+  }
+
+  function loadLocalComments(storageKey) {
+    try {
+      var raw = window.localStorage.getItem(storageKey);
+      if (!raw) return [];
+      var parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      var out = [];
+      for (var i = 0; i < parsed.length; i += 1) {
+        var entry = parsed[i];
+        if (!entry || typeof entry !== 'object') continue;
+        var content = typeof entry.content === 'string' ? entry.content.trim() : '';
+        if (!content) continue;
+        out.push({
+          id: typeof entry.id === 'string' && entry.id ? entry.id : 'local_' + i,
+          author: (typeof entry.author === 'string' && entry.author.trim()) ? entry.author.trim().slice(0, MAX_AUTHOR_LEN) : '访客',
+          content: content.slice(0, MAX_CONTENT_LEN),
+          date: typeof entry.date === 'string' ? entry.date : '',
+          isLocal: true
+        });
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveLocalComments(storageKey, items) {
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(items));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function createMetaRow(authorName, dateText, badgeText, badgeClass, onDelete) {
     var meta = document.createElement('div');
     meta.className = 'engage-comment-meta';
 
@@ -210,32 +279,41 @@
 
     if (badgeText) {
       var badge = document.createElement('span');
-      badge.className = 'engage-reply-badge';
+      badge.className = badgeClass || 'engage-reply-badge';
       badge.textContent = badgeText;
       authorWrap.appendChild(badge);
     }
+
+    var rightWrap = document.createElement('span');
+    rightWrap.className = 'engage-comment-right';
 
     var dateEl = document.createElement('time');
     dateEl.className = 'engage-comment-date';
     dateEl.textContent = dateText || '';
     if (dateText) dateEl.setAttribute('datetime', dateText);
+    rightWrap.appendChild(dateEl);
+
+    if (typeof onDelete === 'function') {
+      var delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'engage-comment-delete';
+      delBtn.textContent = '删除';
+      delBtn.addEventListener('click', onDelete);
+      rightWrap.appendChild(delBtn);
+    }
 
     meta.appendChild(authorWrap);
-    meta.appendChild(dateEl);
+    meta.appendChild(rightWrap);
     return meta;
   }
 
   var commentsCfg = cfg.comments || {};
-  var commentEmail = (typeof commentsCfg.email === 'string' && commentsCfg.email.trim())
-    ? commentsCfg.email.trim()
-    : 'happydsz@126.com';
   var defaultReplyAuthor = (typeof commentsCfg.replyAuthor === 'string' && commentsCfg.replyAuthor.trim())
     ? commentsCfg.replyAuthor.trim()
     : 'max-KindAI';
 
   var slug = extractArticleSlug(window.location.pathname);
-  var headingEl = article.querySelector('h1');
-  var articleTitle = (headingEl && headingEl.textContent.trim()) || document.title || slug || 'ontic.top';
+  var storageKey = getStorageKey(slug, window.location.pathname);
 
   var commentCard = document.createElement('section');
   commentCard.className = 'card engage-card engage-comments';
@@ -249,21 +327,105 @@
   commentTitle.className = 'engage-section-title';
   commentTitle.textContent = '评论（0）';
 
-  var mailBtn = document.createElement('a');
-  mailBtn.className = 'btn engage-btn engage-mail-btn';
-  mailBtn.href = 'mailto:' + commentEmail + '?subject=' + encodeURIComponent('评论文章：' + articleTitle);
-  mailBtn.textContent = '写信留言';
-
   commentHead.appendChild(commentTitle);
-  commentHead.appendChild(mailBtn);
   commentCard.appendChild(commentHead);
+
+  // Direct comment form.
+  var commentForm = document.createElement('form');
+  commentForm.className = 'engage-comment-form';
+  commentForm.noValidate = true;
+
+  var authorField = document.createElement('div');
+  authorField.className = 'engage-field';
+
+  var authorLabel = document.createElement('label');
+  authorLabel.className = 'engage-label';
+  authorLabel.setAttribute('for', 'engage-comment-author');
+  authorLabel.textContent = '昵称（选填，默认「访客」）';
+
+  var authorInput = document.createElement('input');
+  authorInput.id = 'engage-comment-author';
+  authorInput.name = 'author';
+  authorInput.type = 'text';
+  authorInput.className = 'engage-input';
+  authorInput.maxLength = MAX_AUTHOR_LEN;
+  authorInput.placeholder = '访客';
+  authorInput.autocomplete = 'nickname';
+
+  authorField.appendChild(authorLabel);
+  authorField.appendChild(authorInput);
+
+  var contentField = document.createElement('div');
+  contentField.className = 'engage-field';
+
+  var contentLabel = document.createElement('label');
+  contentLabel.className = 'engage-label';
+  contentLabel.setAttribute('for', 'engage-comment-content');
+  contentLabel.textContent = '评论内容（必填）';
+
+  var contentInput = document.createElement('textarea');
+  contentInput.id = 'engage-comment-content';
+  contentInput.name = 'content';
+  contentInput.className = 'engage-textarea';
+  contentInput.rows = 3;
+  contentInput.maxLength = MAX_CONTENT_LEN;
+  contentInput.required = true;
+  contentInput.placeholder = '写下你的想法（最多 1000 字）';
+
+  contentField.appendChild(contentLabel);
+  contentField.appendChild(contentInput);
+
+  var formMsg = document.createElement('p');
+  formMsg.className = 'engage-form-msg';
+  formMsg.setAttribute('role', 'status');
+  formMsg.setAttribute('aria-live', 'polite');
+
+  var formFoot = document.createElement('div');
+  formFoot.className = 'engage-form-foot';
+
+  var formHint = document.createElement('p');
+  formHint.className = 'engage-form-hint';
+  formHint.textContent = '仅保存在当前浏览器本地，最多 1000 字';
+
+  var submitBtn = document.createElement('button');
+  submitBtn.type = 'submit';
+  submitBtn.className = 'btn engage-btn engage-submit-btn';
+  submitBtn.textContent = '发表评论';
+
+  formFoot.appendChild(formHint);
+  formFoot.appendChild(submitBtn);
+
+  commentForm.appendChild(authorField);
+  commentForm.appendChild(contentField);
+  commentForm.appendChild(formMsg);
+  commentForm.appendChild(formFoot);
+  commentCard.appendChild(commentForm);
 
   var commentBodyWrap = document.createElement('div');
   commentBodyWrap.className = 'engage-comments-body';
   commentCard.appendChild(commentBodyWrap);
 
-  function renderComments(items) {
-    var list = Array.isArray(items) ? items : [];
+  var staticComments = [];
+  var localComments = loadLocalComments(storageKey);
+
+  function deleteLocalComment(commentId) {
+    localComments = localComments.filter(function (entry) {
+      return entry && entry.id !== commentId;
+    });
+    saveLocalComments(storageKey, localComments);
+    renderAllComments();
+  }
+
+  function renderAllComments() {
+    var list = [];
+    var i;
+    for (i = 0; i < staticComments.length; i += 1) {
+      if (staticComments[i]) list.push(staticComments[i]);
+    }
+    for (i = 0; i < localComments.length; i += 1) {
+      if (localComments[i]) list.push(localComments[i]);
+    }
+
     while (commentBodyWrap.firstChild) {
       commentBodyWrap.removeChild(commentBodyWrap.firstChild);
     }
@@ -272,7 +434,7 @@
     if (list.length === 0) {
       var emptyMsg = document.createElement('p');
       emptyMsg.className = 'engage-comments-msg';
-      emptyMsg.textContent = '暂无评论，欢迎通过邮件分享你的想法';
+      emptyMsg.textContent = '暂无评论，欢迎在下方发表你的第一条评论';
       commentBodyWrap.appendChild(emptyMsg);
       return;
     }
@@ -280,50 +442,91 @@
     var ul = document.createElement('ul');
     ul.className = 'engage-comment-list';
 
-    for (var i = 0; i < list.length; i += 1) {
-      var item = list[i] || {};
-      var li = document.createElement('li');
-      li.className = 'engage-comment-item';
-      if (item.id) li.setAttribute('data-comment-id', String(item.id));
+    for (i = 0; i < list.length; i += 1) {
+      (function (item) {
+        var li = document.createElement('li');
+        li.className = 'engage-comment-item';
+        if (item.id) li.setAttribute('data-comment-id', String(item.id));
 
-      li.appendChild(createMetaRow(item.author || '匿名读者', item.date || '', ''));
+        var isLocal = Boolean(item.isLocal);
+        li.appendChild(
+          createMetaRow(
+            item.author || '访客',
+            item.date || '',
+            isLocal ? '本机' : '',
+            isLocal ? 'engage-local-badge' : '',
+            isLocal ? function () { deleteLocalComment(item.id); } : null
+          )
+        );
 
-      var bodyP = document.createElement('p');
-      bodyP.className = 'engage-comment-body';
-      bodyP.textContent = item.content || '';
-      li.appendChild(bodyP);
+        var bodyP = document.createElement('p');
+        bodyP.className = 'engage-comment-body';
+        bodyP.textContent = item.content || '';
+        li.appendChild(bodyP);
 
-      if (Array.isArray(item.replies) && item.replies.length > 0) {
-        var repliesWrap = document.createElement('div');
-        repliesWrap.className = 'engage-reply-list';
+        if (Array.isArray(item.replies) && item.replies.length > 0) {
+          var repliesWrap = document.createElement('div');
+          repliesWrap.className = 'engage-reply-list';
 
-        for (var j = 0; j < item.replies.length; j += 1) {
-          var reply = item.replies[j] || {};
-          var replyCard = document.createElement('div');
-          replyCard.className = 'engage-reply-card';
+          for (var j = 0; j < item.replies.length; j += 1) {
+            var reply = item.replies[j] || {};
+            var replyCard = document.createElement('div');
+            replyCard.className = 'engage-reply-card';
 
-          replyCard.appendChild(
-            createMetaRow(reply.author || defaultReplyAuthor, reply.date || '', '作者')
-          );
+            replyCard.appendChild(
+              createMetaRow(reply.author || defaultReplyAuthor, reply.date || '', '作者', 'engage-reply-badge', null)
+            );
 
-          var replyP = document.createElement('p');
-          replyP.className = 'engage-comment-body';
-          replyP.textContent = reply.content || '';
-          replyCard.appendChild(replyP);
+            var replyP = document.createElement('p');
+            replyP.className = 'engage-comment-body';
+            replyP.textContent = reply.content || '';
+            replyCard.appendChild(replyP);
 
-          repliesWrap.appendChild(replyCard);
+            repliesWrap.appendChild(replyCard);
+          }
+
+          li.appendChild(repliesWrap);
         }
 
-        li.appendChild(repliesWrap);
-      }
-
-      ul.appendChild(li);
+        ul.appendChild(li);
+      })(list[i]);
     }
 
     commentBodyWrap.appendChild(ul);
   }
 
+  commentForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var rawAuthor = authorInput.value.trim();
+    var rawContent = contentInput.value.trim();
+
+    if (!rawContent) {
+      formMsg.textContent = '请输入评论内容后再发表';
+      contentInput.focus();
+      return;
+    }
+
+    var newComment = {
+      id: 'local_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+      author: (rawAuthor || '访客').slice(0, MAX_AUTHOR_LEN),
+      content: rawContent.slice(0, MAX_CONTENT_LEN),
+      date: formatLocalDate(new Date()),
+      isLocal: true
+    };
+
+    localComments.push(newComment);
+    if (!saveLocalComments(storageKey, localComments)) {
+      formMsg.textContent = '当前浏览器无法写入本地存储，刷新后评论将不会保留';
+    } else {
+      formMsg.textContent = '';
+    }
+
+    contentInput.value = '';
+    renderAllComments();
+  });
+
   insertIntoArticle(commentCard);
+  renderAllComments();
 
   if (slug && typeof fetch === 'function') {
     fetch('/data/comments/' + encodeURIComponent(slug) + '.json', { credentials: 'same-origin' })
@@ -332,12 +535,12 @@
         return resp.json();
       })
       .then(function (data) {
-        renderComments(data && data.comments);
+        staticComments = (data && Array.isArray(data.comments)) ? data.comments : [];
+        renderAllComments();
       })
       .catch(function () {
-        renderComments([]);
+        staticComments = [];
+        renderAllComments();
       });
-  } else {
-    renderComments([]);
   }
 })();
