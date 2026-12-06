@@ -1,4 +1,4 @@
-// Article engagement module: Giscus comments, WeChat/Alipay tipping modal, and conditional Cloudflare Web Analytics.
+// Article engagement module: Giscus comments, WeChat tipping modal, visit tracking, and conditional Cloudflare Web Analytics.
 (function () {
   var cfg = window.ONTIC_SITE_CONFIG || {};
 
@@ -17,6 +17,21 @@
   }
 
   injectCloudflareAnalytics();
+
+  // 1b. Lightweight anonymous visit tracking (silent, non-blocking).
+  function trackArticleVisit() {
+    if (typeof fetch !== 'function') return;
+    try {
+      fetch('https://api.ontic.top/api/custom/track-visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: window.location.pathname, referrer: document.referrer || '' }),
+        keepalive: true
+      }).catch(function () {});
+    } catch (_) {}
+  }
+
+  trackArticleVisit();
 
   // 2. Article-only engagement UI (tipping + comments).
   var article = document.querySelector('.article, article.post');
@@ -46,12 +61,9 @@
       '.engage-modal-title{margin:0;font-size:18px;font-weight:700;color:#24292f}',
       '.engage-modal-close{font:inherit;font-size:14px;padding:3px 10px}',
       '.engage-modal-sub{margin:0 0 16px;font-size:13px;color:#7d786e;line-height:1.6}',
-      '.engage-tabs{display:flex;gap:8px;margin-bottom:16px}',
-      '.engage-tab{flex:1;font:inherit;font-size:14px;padding:7px 10px;border:1px solid #e7e3d8;border-radius:6px;background:#fbfaf6;color:#4a4e55;cursor:pointer}',
-      '.engage-tab[aria-selected="true"]{border-color:#24292f;background:#fff;color:#24292f;font-weight:700}',
       '.engage-qr-wrap{text-align:center;background:#fbfaf6;border:1px solid #e7e3d8;border-radius:8px;padding:16px}',
-      '.engage-qr-img{display:block;width:220px;max-width:100%;height:auto;margin:0 auto;border-radius:6px;background:#fff}',
-      '.engage-qr-note{margin:10px 0 0;font-size:12px;color:#7d786e;line-height:1.5}'
+      '.engage-qr-img{display:block;width:240px;max-width:100%;max-height:62vh;height:auto;object-fit:contain;margin:0 auto;border-radius:6px;background:#fff}',
+      '.engage-qr-note{margin:12px 0 0;font-size:13px;color:#4a4e55;line-height:1.5}'
     ].join('\n');
     document.head.appendChild(style);
   }
@@ -88,36 +100,6 @@
     insertIntoArticle(tipCard);
 
     var modalOverlay = null;
-    var activeTab = 'wechat';
-
-    function getQrSpec(kind) {
-      if (kind === 'alipay') {
-        return {
-          label: '支付宝赞赏',
-          primary: tippingCfg.alipayQr || '/assets/tip-alipay.png',
-          placeholder: tippingCfg.alipayPlaceholder || '/assets/tip-alipay-placeholder.svg'
-        };
-      }
-      return {
-        label: '微信赞赏',
-        primary: tippingCfg.wechatQr || '/assets/tip-wechat.png',
-        placeholder: tippingCfg.wechatPlaceholder || '/assets/tip-wechat-placeholder.svg'
-      };
-    }
-
-    function renderModalQr(img, note, kind) {
-      var spec = getQrSpec(kind);
-      img.dataset.fallbackApplied = '0';
-      img.alt = spec.label + '二维码';
-      note.textContent = '使用' + (kind === 'alipay' ? '支付宝' : '微信') + '扫一扫，感谢支持';
-      img.onerror = function () {
-        if (img.dataset.fallbackApplied === '1') return;
-        img.dataset.fallbackApplied = '1';
-        img.src = spec.placeholder;
-        note.textContent = '当前展示占位图，放置 ' + spec.primary + ' 后即刻生效';
-      };
-      img.src = spec.primary;
-    }
 
     function closeTipModal() {
       if (!modalOverlay) return;
@@ -168,53 +150,23 @@
       sub.className = 'engage-modal-sub';
       sub.textContent = tippingCfg.subtitle || '如果这篇文章对你有启发，欢迎随心赞赏支持持续写作';
 
-      var tabs = document.createElement('div');
-      tabs.className = 'engage-tabs';
-      tabs.setAttribute('role', 'tablist');
-
-      var wechatTab = document.createElement('button');
-      wechatTab.type = 'button';
-      wechatTab.className = 'engage-tab';
-      wechatTab.setAttribute('role', 'tab');
-      wechatTab.textContent = '微信赞赏';
-
-      var alipayTab = document.createElement('button');
-      alipayTab.type = 'button';
-      alipayTab.className = 'engage-tab';
-      alipayTab.setAttribute('role', 'tab');
-      alipayTab.textContent = '支付宝赞赏';
-
-      tabs.appendChild(wechatTab);
-      tabs.appendChild(alipayTab);
-
       var qrWrap = document.createElement('div');
       qrWrap.className = 'engage-qr-wrap';
-      qrWrap.setAttribute('role', 'tabpanel');
 
       var qrImg = document.createElement('img');
       qrImg.className = 'engage-qr-img';
-      qrImg.width = 220;
-      qrImg.height = 220;
+      qrImg.src = tippingCfg.wechatQr || '/assets/tip-wechat.jpg';
+      qrImg.alt = '微信赞赏二维码';
 
       var qrNote = document.createElement('p');
       qrNote.className = 'engage-qr-note';
+      qrNote.textContent = '打开微信扫一扫，感谢支持持续写作';
 
       qrWrap.appendChild(qrImg);
       qrWrap.appendChild(qrNote);
 
-      function selectTab(kind) {
-        activeTab = kind;
-        wechatTab.setAttribute('aria-selected', kind === 'wechat' ? 'true' : 'false');
-        alipayTab.setAttribute('aria-selected', kind === 'alipay' ? 'true' : 'false');
-        renderModalQr(qrImg, qrNote, kind);
-      }
-
-      wechatTab.addEventListener('click', function () { selectTab('wechat'); });
-      alipayTab.addEventListener('click', function () { selectTab('alipay'); });
-
       modal.appendChild(head);
       modal.appendChild(sub);
-      modal.appendChild(tabs);
       modal.appendChild(qrWrap);
       modalOverlay.appendChild(modal);
 
@@ -224,7 +176,6 @@
 
       document.body.appendChild(modalOverlay);
       document.addEventListener('keydown', onModalKeyDown);
-      selectTab(activeTab);
       closeBtn.focus();
     }
 

@@ -230,12 +230,9 @@ html.js body:not([data-view="home"]) .band{display:none}
 .engage-modal-title{margin:0;font-size:18px;color:var(--strong)}
 .engage-modal-close{font-size:13px;padding:3px 11px}
 .engage-modal-sub{margin:0 0 16px;font-size:13px;color:var(--muted);line-height:1.6}
-.engage-tabs{display:flex;gap:8px;margin-bottom:16px}
-.engage-tab{flex:1;font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#fbfaf6;color:var(--soft);cursor:pointer}
-.engage-tab[aria-selected="true"]{border-color:var(--strong);background:var(--card);color:var(--strong);font-weight:700}
 .engage-qr-wrap{text-align:center;background:#fbfaf6;border:1px solid var(--line);border-radius:8px;padding:16px}
-.engage-qr-img{display:block;width:220px;max-width:100%;height:auto;margin:0 auto;border-radius:6px;background:var(--card)}
-.engage-qr-note{margin:10px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
+.engage-qr-img{display:block;width:240px;max-width:100%;max-height:62vh;height:auto;object-fit:contain;margin:0 auto;border-radius:6px;background:var(--card)}
+.engage-qr-note{margin:12px 0 0;font-size:13px;color:var(--soft);line-height:1.5}
 @media (max-width:640px){
   .engage-tip-card,.engage-comments{padding:22px 20px}
   .engage-modal{padding:18px 18px}
