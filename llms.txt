@@ -12,4 +12,5 @@
 - 联系邮箱：happydsz0627@gmail.com
 
 ## 文章
+- 2026-12-06《训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条》：从本地 Mac 跑崩出乱码，到 Colab L4 上零 NaN 收敛至 eval_loss 1.1744，再到真题实测发现跨量化偏移与标准张冠李戴——一次合规小模型微调的真实复盘与架构转向。 https://ontic.top/posts/stop-memorizing-laws-8b-finetune/
 - 2021-10-28《NSA 力推的双椭圆曲线算法存在后门吗？》：从数字世界中的后门案例谈起，梳理 Dual_EC_DRBG 后门的发展脉络，并简述其原理与密码学算法安全问题。 https://ontic.top/posts/nsa-dual-ec-drbg/

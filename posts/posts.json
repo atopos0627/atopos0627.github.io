@@ -1,5 +1,22 @@
 [
   {
+    "title": "训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条",
+    "date": "2026-12-06",
+    "summary": "从本地 Mac 跑崩出乱码，到 Colab L4 上零 NaN 收敛至 eval_loss 1.1744，再到真题实测发现跨量化偏移与标准张冠李戴——一次合规小模型微调的真实复盘与架构转向。",
+    "title_en": "After Fine-Tuning on 65K Compliance Samples, I Stopped Making an 8B Model Memorize Laws",
+    "summary_en": "From local Mac crashes and NaN divergence to converging at eval_loss 1.1744 on Colab L4, and why real-world testing revealed cross-quantization drift and citation hallucinations—a retrospective and architectural pivot. Chinese original.",
+    "category": "大模型微调",
+    "tags": [
+      "大模型微调",
+      "安全合规",
+      "QLoRA",
+      "RAG",
+      "Agent"
+    ],
+    "link": "/posts/stop-memorizing-laws-8b-finetune/",
+    "slug": "stop-memorizing-laws-8b-finetune"
+  },
+  {
     "title": "NSA 力推的双椭圆曲线算法存在后门吗？",
     "date": "2021-10-28",
     "summary": "从数字世界中的后门案例谈起，梳理 Dual_EC_DRBG 后门的发展脉络，并简述其原理与密码学算法安全问题。",

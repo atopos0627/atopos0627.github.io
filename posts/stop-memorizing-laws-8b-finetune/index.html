@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="从本地 Mac 跑崩出乱码，到 Colab L4 上零 NaN 收敛至 eval_loss 1.1744，再到真题实测发现跨量化偏移与标准张冠李戴——一次合规小模型微调的真实复盘与架构转向。">
+<title>训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条 · max-KindAI</title>
+<link rel="canonical" href="https://ontic.top/posts/stop-memorizing-laws-8b-finetune/">
+<meta property="og:title" content="训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条">
+<meta property="og:description" content="从本地 Mac 跑崩出乱码，到 Colab L4 上零 NaN 收敛至 eval_loss 1.1744，再到真题实测发现跨量化偏移与标准张冠李戴——一次合规小模型微调的真实复盘与架构转向。">
+<meta property="og:url" content="https://ontic.top/posts/stop-memorizing-laws-8b-finetune/">
+<meta property="og:type" content="article">
+<meta property="article:published_time" content="2026-12-06">
+<link rel="shortcut icon" href="/images/favicon.ico">
+<link rel="stylesheet" href="/assets/site.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条","datePublished":"2026-12-06","dateModified":"2026-12-06","author":{"@type":"Person","name":"max-KindAI"},"mainEntityOfPage":"https://ontic.top/posts/stop-memorizing-laws-8b-finetune/"}</script>
+</head>
+<body>
+<header class="top"><div class="in">
+<a class="brand" href="/">max-KindAI</a>
+<nav class="nav"><a href="/#write">What I Write</a><a href="/#build">What I Build</a><a href="/#think">What You Think</a><a href="/#about">About</a></nav>
+<div class="tools"><a href="mailto:happydsz0627@gmail.com" aria-label="Email"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18a1 1 0 011 1v12a1 1 0 01-1 1H3a1 1 0 01-1-1V6a1 1 0 011-1zm1 2.3V17h16V7.3l-8 5.6-8-5.6zM5.6 7l6.4 4.5L18.4 7H5.6z"/></svg></a></div>
+</div></header>
+<main class="in article">
+<h1>训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条</h1>
+<p class="date"><time datetime="2026-12-06">2026-12-06</time> · <a href="/categories/大模型微调/">大模型微调</a> · 标签：<a href="/tags/大模型微调/">大模型微调</a>、<a href="/tags/安全合规/">安全合规</a>、<a href="/tags/QLoRA/">QLoRA</a>、<a href="/tags/RAG/">RAG</a>、<a href="/tags/Agent/">Agent</a></p>
+<div class="card body">
+<p>最近花了一段时间，基于 <code>Qwen3-8B</code> 做了一轮安全合规领域的 QLoRA 微调，目标是跑出一个能在本地离线运行、回答等保、密评和《个人信息保护法》问题的专业模型。</p>
+<p>训练曲线最终很好看：在 Colab 单卡 NVIDIA L4 上跑了 5 小时 10 分钟，4,016 步全程零 NaN，验证集 <code>eval_loss</code> 从 <code>1.3242</code> 一路降到 <code>1.1744</code>，没有反弹。但把模型拉出来做真题实测后，我还是决定停掉「闭卷背法条」这条路线，改成「底层精确检索 + 开卷推理微调」。</p>
+<p>这篇复盘不讲空话，只记录这轮微调真实踩过的坑、具体数据和后面的改法。</p>
+<hr>
+<h2 id="一先解决不跑崩从全盘乱码到全程零-nan">一、先解决「不跑崩」：从全盘乱码到全程零 NaN</h2>
+<p>第一版训练是在本地 Mac 上用 <code>mlx_lm.lora</code> 跑的，当时设置了 <code>lr=1e-4</code>，也没限制 LoRA 的作用层，默认把选中层里的全部 Linear（包括 MLP 的 <code>gate_proj</code>、<code>up_proj</code>、<code>down_proj</code>）都插了适配器。结果模型很快出现灾难性遗忘，日常对话直接崩坏。</p>
+<p>后来做了 200 步的短程冒烟对照，差异非常明显：全 Linear 那组跑到第 125 步就出现 <code>NaN</code>，8 道对话回归题全部输出 <code>!!!!</code> 乱码；收窄到只调注意力层的四个投影（<code>q_proj</code>、<code>k_proj</code>、<code>v_proj</code>、<code>o_proj</code>）后，loss 正常下降，对话也全部正常。</p>
+<p>这里还踩过第二个坑：200 步冒烟通过，不代表长程一定稳。我一开始选了收敛更快的 <code>lr=3e-5</code>，结果跑到大约 2,150 步时，<code>train_loss</code> 还是发散成了 <code>NaN</code>。</p>
+<p>最后迁到 Google Colab 的 NVIDIA L4（22 GB 显存），用 <code>Unsloth + TRL SFTTrainer</code>，把配置锁死为：</p>
+<ul>
+<li>基座：<code>unsloth/Qwen3-8B-unsloth-bnb-4bit</code>（<code>bf16</code> 计算）</li>
+<li>LoRA：<code>r=16</code>、<code>lora_alpha=32</code>、<code>lora_dropout=0.0</code>，只调 36 层的 <code>q/k/v/o_proj</code>，可训练参数约 1,533 万（占总参数 <code>0.1869%</code>）</li>
+<li>优化超参：等效 <code>batch_size=16</code>、<code>lr=2e-5</code>（cosine 衰减）、<code>warmup_ratio=0.03</code>、<code>max_grad_norm=1.0</code>、<code>max_seq_length=1024</code></li>
+<li>Loss Masking：关闭思考模式（<code>enable_thinking=False</code>），严格屏蔽 <code>system</code> 和 <code>user</code> 部分，只计算 <code>assistant</code> 回复的 loss</li>
+</ul>
+<p>这套配置跑满 1 个 epoch（实际参与训练 64,249 条，验证集 1,311 条），全程零 NaN，梯度范数稳定在 <code>0.96–1.37</code>，<code>train_loss</code> 从第 500 步的 <code>1.5908</code> 降到第 4,016 步的 <code>1.2030</code>，<code>eval_loss</code> 最终停在 <code>1.1744</code>。</p>
+<hr>
+<h2 id="二数据怎么配的65620-条里的取舍">二、数据怎么配的：65,620 条里的取舍</h2>
+<p>为了防止模型微调完把日常对话能力忘光，v2 把数据集从 37,221 条扩充到了 65,620 条，分成三块：</p>
+<ol>
+<li><strong>既有法规与合规问答（37,221 条，占比 56.7%）</strong>：基于本地法规条款索引和检查清单构造，覆盖等保、密评、个保法、电子商务法等。</li>
+<li><strong>通用对话回放（16,399 条，占比 25.0%）</strong>：从开源中文指令集 <code>firefly</code> 中筛选了 17 类开放式生成与对话任务（包括思维链、开放问答、阅读理解、写作、翻译等），刻意剔除了 NER、NLI、文本匹配、情感分析、关键词抽取这 5 类窄输出模板任务，并且不加 <code>system prompt</code>，模拟真实闲聊。</li>
+<li><strong>安全技术分析增强（12,000 条，占比 18.3%）</strong>：选用许可证干净（Apache-2.0）的 <code>SEvenLLM-Instruct</code> 中文威胁情报分析子集，配独立 <code>system prompt</code>，补齐安全事件分析能力。</li>
+</ol>
+<p>从结果看，这套配比确实守住了日常对话：在 Colab 原底座的训后抽检里，自我介绍、番茄炒蛋食谱、量子纠缠科普等通用问题都回答流畅，没有发生灾难性遗忘。</p>
+<hr>
+<h2 id="三两次实测暴露的两个真实问题">三、两次实测暴露的两个真实问题</h2>
+<p>训练完成后，我把 LoRA 拉回本地 Mac Studio 做了一次 6 题对比实测，又对照了 Colab 原底座的推理输出。两份结果放在一起看，暴露出两个性质完全不同的问题。</p>
+<h3 id="问题-1跨量化底座套-lora-会放大退化">问题 1：跨量化底座套 LoRA 会放大退化</h3>
+<p>Colab 训练时用的底座是 <code>Unsloth BNB-4bit</code>。拉回 Mac 本地用 MLX 跑时，为了图省事，我把 LoRA 权重转换成 MLX 格式，直接套在了官方 <code>Qwen3-8B-MLX-4bit</code> 上。张量形状完全匹配，也能正常生成中文、没有乱码（平均 <code>84.2 tok/s</code>，峰值内存 <code>4.72 GB</code>），但输出质量明显下滑：</p>
+<ul>
+<li>自我介绍开始反复复述「通义千问」和「用你的语言与你交流」，还忽略了「两句话」的长度限制；</li>
+<li>一道简单算术题（小明 3 个苹果，小红多 2 个，小刚是小红的 2 倍，求总数），Base 算对了 <code>18</code>，套上 LoRA 后算成了 <code>14</code>；</li>
+<li>问《个人信息保护法》义务时，把敏感个人信息单独同意错引成了第 31 条（实际是第 29 条，第 31 条针对未满 14 周岁未成年人），又把民事责任错引成了第 64 条（实际是监管约谈与整改）。</li>
+</ul>
+<p>回到 Colab 原底座看同期的日常对话测试，并没有出现这种复读和崩坏。这说明同架构但不同量化实现的 4-bit 权重之间存在偏移，直接跨量化挂载 LoRA 风险很大。正确的交付方式应该是在原底座做无损合并，再导出统一的 <code>Q4_K_M</code> GGUF 拉回本地 Ollama 运行。</p>
+<h3 id="问题-2就算在原底座上8b-闭卷背法条也撑不住">问题 2：就算在原底座上，8B 闭卷背法条也撑不住</h3>
+<p>即便排除了跨量化偏移，Colab 原底座上的合规真题结果仍然不能直接用在生产里：</p>
+<ul>
+<li><strong>等保 2.0 三级身份鉴别</strong>：回答格式很像标准文档，也能报出《GB/T 22239-2019》的条款格式，但具体内容混入了交易过程鉴别，漏掉了登录失败处理。</li>
+<li><strong>网安法 + 数安法联合提问（数据出境与日志留存）</strong>：答出了《网络安全法》第三十一条的数据境内存储与出境评估，但漏掉了「日志留存」，还引用了与题意无关的《数据安全法》第三十八条。</li>
+<li><strong>密评网络通信保密性与完整性（GM/T 0054）</strong>：翻车最直接。模型把密评要求错配成了《智能密码钥匙密码应用接口规范》（GM/T 0054-2023），直接输出了 <code>SKF_SendWithEncrypt</code> 的 C 语言函数原型。</li>
+</ul>
+<p>事后反查训练数据和流程，原因很清楚：</p>
+<ol>
+<li>原训练集里混进了脏数据，包括标准名中多余的 <code>+</code> 拼接符、重复标准号，以及底层密码接口的 C 函数原型文档；</li>
+<li>98/2 切分是随机做的，没有按法规编号分组切分，验证集 <code>eval_loss</code> 降到 <code>1.1744</code> 很大程度上是在拟合熟悉模板，掩盖了真实泛化短板；</li>
+<li>更根本的一点：<strong>让一个 8B 模型靠参数硬背海量国家标准和条款号，本身就是错的架构分工。</strong> 法条一修订模型就过时，相似标准号一多就张冠李戴，而且 <code>1024</code> 的序列上限还会把长条款截断。</li>
+</ol>
+<hr>
+<h2 id="四接下来的改法从闭卷背法条转向开卷推理引擎">四、接下来的改法：从「闭卷背法条」转向「开卷推理引擎」</h2>
+<p>这轮踩坑反而把后续边界划得很清楚：<strong>底层精确工具管事实，模型只管推理和编排。</strong></p>
+<p>法规原文、版本号和条款号交给本地只读 SQLite 精确检索，10 秒就能更新、每条都能溯源。微调不再要求 8B 模型闭卷默写法条，而是专练四件事：</p>
+<ol>
+<li><strong>开卷精准引用</strong>：把检索出的 1–3 条真实法条原文放进上下文，要求模型只依据给定材料作答，引用的条款号必须 100% 出现在输入里；</li>
+<li><strong>盲区诚实拒答</strong>：刻意构造「给定材料与问题无关」或「前提缺失」的负样本，训练模型直接说「依据不足，需人工复核」，不再硬编条款号；</li>
+<li><strong>结构化输出</strong>：给定系统现状和对应条款，稳定输出符合固定 JSON Schema 的判定和整改建议，方便下游自动化工具接管；</li>
+<li><strong>保住通用基线</strong>：混入 30% 左右的通用对话、多步算术和严格字数/句数约束样本，守住基础推理和指令遵循。</li>
+</ol>
+<p>在训练策略上，也同步调整了三点：</p>
+<ul>
+<li><strong>先建确定性评测裁判，再训模型</strong>：构造一套独立隔离、绝不参与训练的 80 题黄金评测集，配纯 Python 确定性裁判（自动核对引用条款是否存在于给定依据、编造条款号直接倒扣分、校验 JSON Schema 合法性与算术结果）。这套裁判平时是 Agent 的回归测试，后续可以直接接进 Unsloth 的 <strong>GRPO（可验证奖励强化学习）</strong> 当 Reward 函数。</li>
+<li><strong>小而精的冷启动 SFT</strong>：把 <code>MAX_SEQ_LENGTH</code> 放宽到 <code>2048</code>，清洗掉 <code>+</code> 号脏字符和 C 接口原型污染，按法规编号严格分组切分训练集与验证集；首版只用 8,000 条高信噪比样本做轻量冷启动，不把模型训死，给后续 GRPO 留出探索空间。</li>
+<li><strong>继续锁死注意力层</strong>：坚持只调 <code>q/k/v/o_proj</code>，不碰 MLP 层，避免重演早期 <code>NaN</code> 崩坏；训完后在原底座无损合并导出 <code>Q4_K_M</code> GGUF 带校验哈希拉回本地运行。</li>
+</ul>
+<p>回头看，花 5 个小时跑完这轮 v2 一点都不亏。没有这组从 <code>1.1744</code> 到 <code>SKF_SendWithEncrypt</code> 的真实对照，很容易被漂亮的 loss 曲线骗过去，继续往死胡同里堆数据。把事实还给检索，把推理留给微调，用确定性校验同时约束 Agent 和模型，这条路才走得稳。</p>
+</div>
+<a class="back" href="/#write">← 返回文章列表</a>
+</main>
+<footer class="site in"><p>© 2026 max-KindAI · <a href="mailto:happydsz0627@gmail.com">happydsz0627@gmail.com</a></p></footer>
+<script src="/assets/article-share.js" defer></script>
+</body>
+</html>
