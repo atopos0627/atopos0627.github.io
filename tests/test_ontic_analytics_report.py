@@ -46,9 +46,14 @@ def _clear_all_analytics_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         "ONTIC_PB_ADMIN_TOKEN",
         "ONTIC_PB_ADMIN_EMAIL",
         "ONTIC_PB_ADMIN_PASSWORD",
+        "OPS_HUB_EMAIL",
+        "OPS_HUB_PASSWORD",
         "OPS_FLOOR_EMAIL",
         "OPS_FLOOR_PASSWORD",
         "ONTIC_OPS_PY",
+        "ONTIC_ECS_SSH_REMOTE",
+        "ONTIC_ECS_SSH_KEY",
+        "ONTIC_PRIVACY_DATA_FILE",
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_ZONE_ID",
         "ONTIC_ENV_FILE",
@@ -58,6 +63,7 @@ def _clear_all_analytics_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(oar, "DEFAULT_SECRET_ENV_FILE", tmp_path / "nonexistent_secret.env")
+    monkeypatch.setattr(oar, "DEFAULT_PRIVACY_DATA_FILE", tmp_path / "nonexistent_privacy.md")
     monkeypatch.setattr(oar, "kc_get", lambda _service: (None, None))
     monkeypatch.setattr(oar, "probe_pocketbase_health", lambda *_args, **_kwargs: True)
     monkeypatch.chdir(tmp_path)
@@ -586,3 +592,163 @@ def test_ops_py_dynamic_tunnel_fallback_and_cleanup(
     assert res["source"] == "pocketbase"
     assert any(u.startswith("http://127.0.0.1:18190/api/collections/site_visits/records") for u in seen_urls)
     assert marker_file.read_text(encoding="utf-8") == "terminated"
+
+
+def test_pocketbase_creds_hub_priority_over_floorplan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+
+    # 1. OPS_HUB_* takes priority over OPS_FLOOR_*
+    monkeypatch.setenv("OPS_FLOOR_EMAIL", "floor@ontic.top")
+    monkeypatch.setenv("OPS_FLOOR_PASSWORD", "floor-pass")
+    monkeypatch.setenv("OPS_HUB_EMAIL", "hub@ontic.top")
+    monkeypatch.setenv("OPS_HUB_PASSWORD", "hub-pass")
+    src, cfg, _ = oar.resolve_analytics_config()
+    assert src == "pocketbase"
+    assert cfg["pb_email"] == "hub@ontic.top"
+    assert cfg["pb_password"] == "hub-pass"
+
+    # 2. Keychain ontic-ops/hub-superuser takes priority over ontic-ops/floorplan-superuser
+    for k in ("OPS_FLOOR_EMAIL", "OPS_FLOOR_PASSWORD", "OPS_HUB_EMAIL", "OPS_HUB_PASSWORD"):
+        monkeypatch.delenv(k)
+
+    def fake_kc(service: str):
+        if service == "ontic-ops/hub-superuser":
+            return ("kc-hub@ontic.top", "kc-hub-pass")
+        if service == "ontic-ops/floorplan-superuser":
+            return ("kc-floor@ontic.top", "kc-floor-pass")
+        return (None, None)
+
+    monkeypatch.setattr(oar, "kc_get", fake_kc)
+    src2, cfg2, _ = oar.resolve_analytics_config()
+    assert src2 == "pocketbase"
+    assert cfg2["pb_email"] == "kc-hub@ontic.top"
+    assert cfg2["pb_password"] == "kc-hub-pass"
+
+
+def test_privacy_data_md_ecs_ip_discovery_filters_private_and_legacy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+
+    fake_ops = tmp_path / "ops.py"
+    fake_ops.write_text('SSH_REMOTE = "root@198.51.100.20"\n', encoding="utf-8")
+    monkeypatch.setenv("ONTIC_OPS_PY", str(fake_ops))
+
+    privacy_md = tmp_path / "privacy-data.md"
+    privacy_md.write_text(
+        "\n".join([
+            "# Servers",
+            "local: 127.0.0.1",
+            "vpc: 10.0.0.5",
+            "lan: 192.168.1.1",
+            "docker: 172.17.0.2",
+            "legacy_tencent: 198.51.100.20",
+            "ecs_prod: 203.0.113.10",
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONTIC_PRIVACY_DATA_FILE", str(privacy_md))
+
+    assert oar._discover_ecs_ip_from_privacy_file() == "203.0.113.10"
+
+
+def test_ecs_8202_ssh_tunnel_creation_health_check_and_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+
+    privacy_md = tmp_path / "privacy-data.md"
+    privacy_md.write_text("ecs: 203.0.113.10\n", encoding="utf-8")
+    monkeypatch.setenv("ONTIC_PRIVACY_DATA_FILE", str(privacy_md))
+    monkeypatch.setenv("ONTIC_ECS_SSH_KEY", str(tmp_path / "id_ed25519"))
+    monkeypatch.setattr(oar, "_find_free_local_port", lambda: 48202)
+    monkeypatch.setattr(
+        oar,
+        "probe_pocketbase_health",
+        lambda url, timeout=8: url.startswith("http://127.0.0.1:48202"),
+    )
+
+    popen_calls: list[list[str]] = []
+
+    class FakeSSHProc:
+        def __init__(self) -> None:
+            self.terminated = False
+
+        def poll(self):
+            return 0 if self.terminated else None
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout: int = 5) -> int:
+            return 0
+
+    fake_proc = FakeSSHProc()
+
+    def fake_popen(cmd, **_kwargs):
+        popen_calls.append(cmd)
+        return fake_proc
+
+    monkeypatch.setattr(oar.subprocess, "Popen", fake_popen)
+
+    seen_urls: list[str] = []
+
+    def fake_http(url: str, method: str = "GET", headers=None, payload=None, timeout: int = 15):
+        seen_urls.append(url)
+        return {"page": 1, "totalPages": 1, "items": []}
+
+    monkeypatch.setattr(oar, "_http_json_request", fake_http)
+
+    res = oar.fetch_pocketbase_site_visits(
+        {"pb_url": "https://api.ontic.top", "pb_token": "tok"},
+        "2026-11-29",
+        "2026-12-06",
+    )
+    assert res["source"] == "pocketbase"
+    assert len(popen_calls) == 1
+    assert "127.0.0.1:48202:127.0.0.1:8202" in popen_calls[0]
+    assert "root@203.0.113.10" in popen_calls[0]
+    assert any(u.startswith("http://127.0.0.1:48202/api/collections/site_visits/records") for u in seen_urls)
+    assert fake_proc.terminated is True
+
+
+def test_ecs_8202_ssh_tunnel_failure_falls_back_to_ops_py(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+
+    monkeypatch.setenv("ONTIC_ECS_SSH_REMOTE", "root@203.0.113.10")
+    monkeypatch.setattr(oar, "_find_free_local_port", lambda: 48203)
+    monkeypatch.setattr(oar, "probe_pocketbase_health", lambda *_a, **_kw: False)
+
+    class ExitedSSHProc:
+        def __init__(self) -> None:
+            self.terminated = False
+
+        def poll(self):
+            return 255
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+        def wait(self, timeout: int = 5) -> int:
+            return 255
+
+    monkeypatch.setattr(oar.subprocess, "Popen", lambda *_a, **_kw: ExitedSSHProc())
+
+    fake_ops = tmp_path / "ops.py"
+    fake_ops.write_text(
+        "\n".join([
+            "_tunnel = {'proc': None}",
+            "def api_base(which):",
+            "    return 'http://127.0.0.1:18190'",
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONTIC_OPS_PY", str(fake_ops))
+
+    resolved_url, handle = oar.resolve_pocketbase_url("https://api.ontic.top")
+    assert resolved_url == "http://127.0.0.1:18190"
+    oar._cleanup_tunnel_handle(handle)

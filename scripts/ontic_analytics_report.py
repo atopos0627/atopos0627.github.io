@@ -11,8 +11,10 @@ import json
 import os
 import re
 import smtplib
+import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,7 +24,7 @@ from typing import Any
 
 CLOUDFLARE_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
 DEFAULT_PB_URL = "https://api.ontic.top"
-KC_PB_SERVICE = "ontic-ops/floorplan-superuser"
+KC_PB_SERVICES = ("ontic-ops/hub-superuser", "ontic-ops/floorplan-superuser")
 KC_RESEND_SERVICE = "ontic-ops/resend-api-key"
 RESEND_API_URL = "https://api.resend.com/emails"
 DEFAULT_RESEND_FROM = "ontic.top <noreply@mail.ontic.top>"
@@ -31,6 +33,11 @@ DEFAULT_SECRET_ENV_FILE = (
     _FILE_PARENTS[3] / "mySecret" / ".env"
     if len(_FILE_PARENTS) > 3
     else Path(".env")
+)
+DEFAULT_PRIVACY_DATA_FILE = (
+    _FILE_PARENTS[3] / "mySecret" / "privacy-data.md"
+    if len(_FILE_PARENTS) > 3
+    else Path("/Volumes/orca_workspace/mySecret/privacy-data.md")
 )
 
 
@@ -109,6 +116,8 @@ def resolve_analytics_config(env_file: Path | None = None) -> tuple[str | None, 
         "ONTIC_PB_ADMIN_TOKEN",
         "ONTIC_PB_ADMIN_EMAIL",
         "ONTIC_PB_ADMIN_PASSWORD",
+        "OPS_HUB_EMAIL",
+        "OPS_HUB_PASSWORD",
         "OPS_FLOOR_EMAIL",
         "OPS_FLOOR_PASSWORD",
         "CLOUDFLARE_API_TOKEN",
@@ -118,15 +127,30 @@ def resolve_analytics_config(env_file: Path | None = None) -> tuple[str | None, 
 
     pb_url = (vals["ONTIC_PB_URL"] or DEFAULT_PB_URL).rstrip("/")
     pb_token = vals["ONTIC_PB_ADMIN_TOKEN"]
-    pb_email = vals["ONTIC_PB_ADMIN_EMAIL"] or vals["OPS_FLOOR_EMAIL"]
-    pb_password = vals["ONTIC_PB_ADMIN_PASSWORD"] or vals["OPS_FLOOR_PASSWORD"]
+    pb_email = ""
+    pb_password = ""
+    for email_key, pass_key in (
+        ("ONTIC_PB_ADMIN_EMAIL", "ONTIC_PB_ADMIN_PASSWORD"),
+        ("OPS_HUB_EMAIL", "OPS_HUB_PASSWORD"),
+        ("OPS_FLOOR_EMAIL", "OPS_FLOOR_PASSWORD"),
+    ):
+        if vals[email_key] and vals[pass_key]:
+            pb_email = vals[email_key]
+            pb_password = vals[pass_key]
+            break
+    else:
+        pb_email = vals["ONTIC_PB_ADMIN_EMAIL"] or vals["OPS_HUB_EMAIL"] or vals["OPS_FLOOR_EMAIL"]
+        pb_password = vals["ONTIC_PB_ADMIN_PASSWORD"] or vals["OPS_HUB_PASSWORD"] or vals["OPS_FLOOR_PASSWORD"]
 
     if not pb_token and not (pb_email and pb_password):
-        kc_email, kc_password = kc_get(KC_PB_SERVICE)
-        if not pb_email and kc_email:
-            pb_email = kc_email
-        if not pb_password and kc_password:
-            pb_password = kc_password
+        for service in KC_PB_SERVICES:
+            kc_email, kc_password = kc_get(service)
+            if kc_email and kc_password:
+                if not pb_email:
+                    pb_email = kc_email
+                if not pb_password:
+                    pb_password = kc_password
+                break
 
     if pb_token or (pb_email and pb_password):
         return (
@@ -240,14 +264,8 @@ def _default_ops_py_path() -> Path | None:
     return None
 
 
-def _cleanup_ops_tunnel(ops_mod: Any) -> None:
-    """Terminate any SSH tunnel subprocess opened by dynamically loaded ops.py."""
-    if ops_mod is None:
-        return
-    tunnel = getattr(ops_mod, "_tunnel", None)
-    if not isinstance(tunnel, dict):
-        return
-    proc = tunnel.get("proc")
+def _terminate_proc(proc: Any) -> None:
+    """Safely terminate a subprocess without raising."""
     if proc is None:
         return
     try:
@@ -259,16 +277,149 @@ def _cleanup_ops_tunnel(ops_mod: Any) -> None:
             proc.kill()
         except Exception:
             pass
+
+
+def _cleanup_ops_tunnel(ops_mod: Any) -> None:
+    """Terminate any SSH tunnel subprocess opened by dynamically loaded ops.py."""
+    if ops_mod is None:
+        return
+    tunnel = getattr(ops_mod, "_tunnel", None)
+    if not isinstance(tunnel, dict):
+        return
+    proc = tunnel.get("proc")
+    if proc is None:
+        return
+    try:
+        _terminate_proc(proc)
     finally:
         tunnel["proc"] = None
 
 
+def _is_private_or_reserved_ipv4(ip: str) -> bool:
+    """Return True if ip is invalid or in private/loopback/reserved ranges."""
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return True
+    try:
+        octets = [int(p) for p in parts]
+    except ValueError:
+        return True
+    if any(o < 0 or o > 255 for o in octets):
+        return True
+    a, b, _, _ = octets
+    if a in (0, 10, 127, 172):
+        return True
+    if a == 192 and b == 168:
+        return True
+    return False
+
+
+def _ops_excluded_ips() -> set[str]:
+    """Collect any legacy IPs mentioned in ops.py so they are not picked as ECS host."""
+    ops_path = _default_ops_py_path()
+    if ops_path is None or not ops_path.is_file():
+        return set()
+    try:
+        text = ops_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    return set(re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", text))
+
+
+def _discover_ecs_ip_from_privacy_file() -> str | None:
+    """Parse first non-private, non-legacy public IPv4 from privacy-data.md in memory."""
+    override = os.environ.get("ONTIC_PRIVACY_DATA_FILE", "").strip()
+    privacy_path = Path(override) if override else DEFAULT_PRIVACY_DATA_FILE
+    if not privacy_path.is_file():
+        return None
+    try:
+        text = privacy_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return None
+
+    excluded = _ops_excluded_ips()
+    for candidate in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", text):
+        if candidate in excluded:
+            continue
+        if not _is_private_or_reserved_ipv4(candidate):
+            return candidate
+    return None
+
+
+def _find_free_local_port() -> int:
+    """Allocate an ephemeral free TCP port on 127.0.0.1."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _start_ecs_ssh_tunnel(
+    ssh_remote: str,
+    ssh_key: str,
+    remote_port: int = 8202,
+    timeout_sec: float = 15.0,
+) -> tuple[str | None, Any | None]:
+    """Start temporary SSH tunnel to ECS 127.0.0.1:8202 and verify /api/health returns 200."""
+    local_port = _find_free_local_port()
+    cmd = [
+        "ssh",
+        "-N",
+        "-i",
+        ssh_key,
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ServerAliveInterval=20",
+        "-L",
+        f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}",
+        ssh_remote,
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except OSError:
+        return None, None
+
+    tunnel_url = f"http://127.0.0.1:{local_port}"
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            _terminate_proc(proc)
+            return None, None
+        if probe_pocketbase_health(tunnel_url, timeout=2):
+            return tunnel_url, proc
+        time.sleep(0.3)
+
+    _terminate_proc(proc)
+    return None, None
+
+
 def resolve_pocketbase_url(pb_url: str) -> tuple[str, Any | None]:
-    """Probe pb_url /api/health; if unreachable, fall back to ops.py api_base('floor')."""
+    """Probe pb_url /api/health; if unreachable, try ECS 8202 SSH tunnel, then ops.py."""
     base = pb_url.rstrip("/")
     if probe_pocketbase_health(base, timeout=8):
         return base, None
 
+    # 1. Prefer Aliyun ECS ontic-hub (127.0.0.1:8202) SSH tunnel
+    ssh_remote = os.environ.get("ONTIC_ECS_SSH_REMOTE", "").strip()
+    if not ssh_remote:
+        ecs_ip = _discover_ecs_ip_from_privacy_file()
+        if ecs_ip:
+            ssh_remote = f"root@{ecs_ip}"
+    if ssh_remote:
+        ssh_key = os.environ.get("ONTIC_ECS_SSH_KEY", "").strip() or str(Path.home() / ".ssh" / "id_ed25519")
+        tunnel_url, proc = _start_ecs_ssh_tunnel(ssh_remote, ssh_key, remote_port=8202)
+        if tunnel_url is not None and proc is not None:
+            return tunnel_url, {"proc": proc}
+
+    # 2. Fallback to parent tools/ops.py
     ops_path = _default_ops_py_path()
     if ops_path is None or not ops_path.is_file():
         return base, None
@@ -287,6 +438,20 @@ def resolve_pocketbase_url(pb_url: str) -> tuple[str, Any | None]:
         return base, None
 
 
+def _cleanup_tunnel_handle(handle: Any) -> None:
+    """Clean up either a direct SSH Popen handle dict or a dynamically loaded ops module."""
+    if handle is None:
+        return
+    if isinstance(handle, dict):
+        proc = handle.get("proc")
+        try:
+            _terminate_proc(proc)
+        finally:
+            handle["proc"] = None
+        return
+    _cleanup_ops_tunnel(handle)
+
+
 def fetch_pocketbase_site_visits(
     config: dict[str, str],
     since_date: str,
@@ -294,7 +459,7 @@ def fetch_pocketbase_site_visits(
     per_page: int = 200,
 ) -> dict[str, Any]:
     """Fetch paginated site_visits records from PocketBase for [since_date, until_date]."""
-    pb_url, ops_mod = resolve_pocketbase_url(config["pb_url"])
+    pb_url, tunnel_handle = resolve_pocketbase_url(config["pb_url"])
     try:
         token = config.get("pb_token", "").strip()
         if not token:
@@ -342,7 +507,7 @@ def fetch_pocketbase_site_visits(
             "records": records,
         }
     finally:
-        _cleanup_ops_tunnel(ops_mod)
+        _cleanup_tunnel_handle(tunnel_handle)
 
 
 def build_graphql_payload(zone_id: str, since_date: str, until_date: str) -> dict[str, Any]:
