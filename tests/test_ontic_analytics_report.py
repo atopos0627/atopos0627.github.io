@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 import urllib.error
 from pathlib import Path
@@ -45,12 +46,20 @@ def _clear_all_analytics_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
         "ONTIC_PB_ADMIN_TOKEN",
         "ONTIC_PB_ADMIN_EMAIL",
         "ONTIC_PB_ADMIN_PASSWORD",
+        "OPS_FLOOR_EMAIL",
+        "OPS_FLOOR_PASSWORD",
+        "ONTIC_OPS_PY",
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_ZONE_ID",
         "ONTIC_ENV_FILE",
+        "RESEND_API_KEY",
+        "RESEND_FROM",
+        "DEBATE_MAIL_FROM",
     ):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(oar, "DEFAULT_SECRET_ENV_FILE", tmp_path / "nonexistent_secret.env")
+    monkeypatch.setattr(oar, "kc_get", lambda _service: (None, None))
+    monkeypatch.setattr(oar, "probe_pocketbase_health", lambda *_args, **_kwargs: True)
     monkeypatch.chdir(tmp_path)
 
 
@@ -335,6 +344,7 @@ def test_send_email_mock_smtplib_and_missing_smtp_config(
     assert exit_code2 == 0
     payload2 = json.loads(capsys.readouterr().out)
     assert payload2["email_status"] == "sent"
+    assert payload2["email_provider"] == "smtp"
     assert payload2["email_to"] == "happydsz@126.com"
     assert len(sent_messages) == 1
 
@@ -361,3 +371,218 @@ def test_send_email_mock_smtplib_and_missing_smtp_config(
     capsys.readouterr()
     assert len(sent_messages) == 2
     assert sent_messages[1]["Subject"].startswith("[ontic.top 流量激增告警]")
+
+
+def test_kc_get_keychain_parsing_and_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, capture_output=True, text=True):
+        calls.append(cmd)
+        if "-w" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="kc-secret-pass\n", stderr="")
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout='keychain: "/Users/test/Library/Keychains/login.keychain-db"\n    "acct"<blob>="admin@ontic.top"\n',
+            stderr="",
+        )
+
+    monkeypatch.setattr(oar.subprocess, "run", fake_run)
+    acct, pw = oar.kc_get("ontic-ops/floorplan-superuser")
+    assert acct == "admin@ontic.top"
+    assert pw == "kc-secret-pass"
+    assert calls[0] == ["security", "find-generic-password", "-s", "ontic-ops/floorplan-superuser"]
+    assert calls[1] == ["security", "find-generic-password", "-s", "ontic-ops/floorplan-superuser", "-w"]
+
+    # Non-zero return code -> (None, None)
+    monkeypatch.setattr(
+        oar.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 44, stdout="", stderr="not found"),
+    )
+    assert oar.kc_get("ontic-ops/missing") == (None, None)
+
+    # Missing `security` binary -> (None, None) without raising
+    def raise_fnf(*_args, **_kwargs):
+        raise FileNotFoundError("security not found")
+
+    monkeypatch.setattr(oar.subprocess, "run", raise_fnf)
+    assert oar.kc_get("ontic-ops/floorplan-superuser") == (None, None)
+
+
+def test_pocketbase_creds_ops_env_and_keychain_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+
+    # 1. OPS_FLOOR_EMAIL / OPS_FLOOR_PASSWORD compatibility
+    monkeypatch.setenv("OPS_FLOOR_EMAIL", "ops@ontic.top")
+    monkeypatch.setenv("OPS_FLOOR_PASSWORD", "ops-pass")
+    src, cfg, missing = oar.resolve_analytics_config()
+    assert src == "pocketbase"
+    assert cfg["pb_email"] == "ops@ontic.top"
+    assert cfg["pb_password"] == "ops-pass"
+    assert missing == []
+
+    # 2. Keychain fallback when env vars are unset
+    monkeypatch.delenv("OPS_FLOOR_EMAIL")
+    monkeypatch.delenv("OPS_FLOOR_PASSWORD")
+    monkeypatch.setattr(
+        oar,
+        "kc_get",
+        lambda service: ("kc@ontic.top", "kc-pass") if service == "ontic-ops/floorplan-superuser" else (None, None),
+    )
+    src2, cfg2, missing2 = oar.resolve_analytics_config()
+    assert src2 == "pocketbase"
+    assert cfg2["pb_email"] == "kc@ontic.top"
+    assert cfg2["pb_password"] == "kc-pass"
+    assert missing2 == []
+
+
+def test_send_email_resend_success_and_failure_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+    mock_file = tmp_path / "weekly.json"
+    mock_file.write_text(json.dumps(_make_mock_payload(yesterday_pv=110, yesterday_uv=55)), encoding="utf-8")
+
+    # 1. Resend via Keychain + DEBATE_MAIL_FROM + HTTP 201
+    resend_key_sentinel = "re_test_secret_key_never_leak"
+    monkeypatch.setattr(
+        oar,
+        "kc_get",
+        lambda service: ("", resend_key_sentinel) if service == "ontic-ops/resend-api-key" else (None, None),
+    )
+    monkeypatch.setenv("DEBATE_MAIL_FROM", "Ontic Bot <bot@mail.ontic.top>")
+
+    captured_requests: list[tuple[str, dict[str, str], dict]] = []
+
+    class FakeResp:
+        def __init__(self, status: int = 201) -> None:
+            self.status = status
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self) -> bytes:
+            return b'{"id":"email_123"}'
+
+    def fake_urlopen(req, timeout=15):
+        headers = {k.lower(): v for k, v in req.header_items()}
+        body = json.loads(req.data.decode("utf-8"))
+        captured_requests.append((req.full_url, headers, body))
+        return FakeResp(201)
+
+    monkeypatch.setattr(oar.urllib.request, "urlopen", fake_urlopen)
+
+    rc = oar.main([
+        "--mock-data", str(mock_file),
+        "--date", "2026-12-06",
+        "--send-email",
+        "--to", "happydsz@126.com",
+        "--json",
+    ])
+    assert rc == 0
+    out = capsys.readouterr()
+    assert resend_key_sentinel not in (out.out + out.err)
+    payload = json.loads(out.out)
+    assert payload["email_status"] == "sent"
+    assert payload["email_provider"] == "resend"
+    assert payload["email_to"] == "happydsz@126.com"
+
+    assert len(captured_requests) == 1
+    url, headers, body = captured_requests[0]
+    assert url == "https://api.resend.com/emails"
+    assert headers["authorization"] == f"Bearer {resend_key_sentinel}"
+    assert headers["content-type"] == "application/json"
+    assert headers["user-agent"] == "ontic-analytics/1.0"
+    assert body["from"] == "Ontic Bot <bot@mail.ontic.top>"
+    assert body["to"] == ["happydsz@126.com"]
+    assert body["subject"].startswith("[ontic.top 访问周报]")
+    assert "ontic.top 访问统计报告" in body["text"]
+    assert "<html>" in body["html"]
+
+    # 2. Resend HTTP error path (e.g. 403)
+    def fake_urlopen_http_err(req, timeout=15):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+
+    monkeypatch.setattr(oar.urllib.request, "urlopen", fake_urlopen_http_err)
+    rc2 = oar.main([
+        "--mock-data", str(mock_file),
+        "--date", "2026-12-06",
+        "--send-email",
+        "--to", "happydsz@126.com",
+        "--json",
+    ])
+    assert rc2 == 0
+    out2 = capsys.readouterr()
+    assert resend_key_sentinel not in (out2.out + out2.err)
+    payload2 = json.loads(out2.out)
+    assert payload2["email_status"] == "error"
+    assert payload2["email_provider"] == "resend"
+    assert payload2["email_error"] == "HTTP 403"
+
+
+def test_ops_py_dynamic_tunnel_fallback_and_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_all_analytics_env(monkeypatch, tmp_path)
+
+    # Simulate direct /api/health failing
+    def failing_urlopen(req, timeout=8):
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr(oar.urllib.request, "urlopen", failing_urlopen)
+
+    marker_file = tmp_path / "tunnel_terminated.txt"
+    fake_ops = tmp_path / "ops.py"
+    fake_ops.write_text(
+        "\n".join([
+            "from pathlib import Path",
+            "class FakeProc:",
+            "    def __init__(self):",
+            "        self.terminated = False",
+            "    def poll(self):",
+            "        return 0 if self.terminated else None",
+            "    def terminate(self):",
+            "        self.terminated = True",
+            f"        Path({str(marker_file)!r}).write_text('terminated', encoding='utf-8')",
+            "    def wait(self, timeout=5):",
+            "        return 0",
+            "_tunnel = {'proc': None}",
+            "def api_base(which):",
+            "    assert which == 'floor'",
+            "    _tunnel['proc'] = FakeProc()",
+            "    return 'http://127.0.0.1:18190'",
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ONTIC_OPS_PY", str(fake_ops))
+    # Restore real probe_pocketbase_health so it exercises failing_urlopen
+    monkeypatch.setattr(
+        oar,
+        "probe_pocketbase_health",
+        lambda pb_url, timeout=8: False,
+    )
+
+    seen_urls: list[str] = []
+
+    def fake_http(url: str, method: str = "GET", headers=None, payload=None, timeout: int = 15):
+        seen_urls.append(url)
+        if url.startswith("http://127.0.0.1:18190/api/collections/site_visits/records"):
+            return {"page": 1, "totalPages": 1, "items": []}
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(oar, "_http_json_request", fake_http)
+
+    res = oar.fetch_pocketbase_site_visits(
+        {"pb_url": "https://api.ontic.top", "pb_token": "tok"},
+        "2026-11-29",
+        "2026-12-06",
+    )
+    assert res["source"] == "pocketbase"
+    assert any(u.startswith("http://127.0.0.1:18190/api/collections/site_visits/records") for u in seen_urls)
+    assert marker_file.read_text(encoding="utf-8") == "terminated"

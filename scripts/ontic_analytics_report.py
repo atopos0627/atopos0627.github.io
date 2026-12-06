@@ -6,9 +6,12 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import html
+import importlib.util
 import json
 import os
+import re
 import smtplib
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -19,12 +22,39 @@ from typing import Any
 
 CLOUDFLARE_GRAPHQL_URL = "https://api.cloudflare.com/client/v4/graphql"
 DEFAULT_PB_URL = "https://api.ontic.top"
+KC_PB_SERVICE = "ontic-ops/floorplan-superuser"
+KC_RESEND_SERVICE = "ontic-ops/resend-api-key"
+RESEND_API_URL = "https://api.resend.com/emails"
+DEFAULT_RESEND_FROM = "ontic.top <noreply@mail.ontic.top>"
 _FILE_PARENTS = Path(__file__).resolve().parents
 DEFAULT_SECRET_ENV_FILE = (
     _FILE_PARENTS[3] / "mySecret" / ".env"
     if len(_FILE_PARENTS) > 3
     else Path(".env")
 )
+
+
+def kc_get(service: str) -> tuple[str | None, str | None]:
+    """Read (account, password) from macOS Keychain; return (None, None) on failure."""
+    try:
+        meta = subprocess.run(
+            ["security", "find-generic-password", "-s", service],
+            capture_output=True,
+            text=True,
+        )
+        if meta.returncode != 0:
+            return None, None
+        match = re.search(r'"acct"<blob>="(.*)"', meta.stdout)
+        pw = subprocess.run(
+            ["security", "find-generic-password", "-s", service, "-w"],
+            capture_output=True,
+            text=True,
+        )
+        if pw.returncode != 0:
+            return None, None
+        return (match.group(1) if match else ""), pw.stdout.rstrip("\n")
+    except (FileNotFoundError, OSError):
+        return None, None
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -79,6 +109,8 @@ def resolve_analytics_config(env_file: Path | None = None) -> tuple[str | None, 
         "ONTIC_PB_ADMIN_TOKEN",
         "ONTIC_PB_ADMIN_EMAIL",
         "ONTIC_PB_ADMIN_PASSWORD",
+        "OPS_FLOOR_EMAIL",
+        "OPS_FLOOR_PASSWORD",
         "CLOUDFLARE_API_TOKEN",
         "CLOUDFLARE_ZONE_ID",
     )
@@ -86,8 +118,15 @@ def resolve_analytics_config(env_file: Path | None = None) -> tuple[str | None, 
 
     pb_url = (vals["ONTIC_PB_URL"] or DEFAULT_PB_URL).rstrip("/")
     pb_token = vals["ONTIC_PB_ADMIN_TOKEN"]
-    pb_email = vals["ONTIC_PB_ADMIN_EMAIL"]
-    pb_password = vals["ONTIC_PB_ADMIN_PASSWORD"]
+    pb_email = vals["ONTIC_PB_ADMIN_EMAIL"] or vals["OPS_FLOOR_EMAIL"]
+    pb_password = vals["ONTIC_PB_ADMIN_PASSWORD"] or vals["OPS_FLOOR_PASSWORD"]
+
+    if not pb_token and not (pb_email and pb_password):
+        kc_email, kc_password = kc_get(KC_PB_SERVICE)
+        if not pb_email and kc_email:
+            pb_email = kc_email
+        if not pb_password and kc_password:
+            pb_password = kc_password
 
     if pb_token or (pb_email and pb_password):
         return (
@@ -177,6 +216,77 @@ def authenticate_pocketbase(pb_url: str, email: str, password: str) -> str:
     raise RuntimeError(f"PocketBase authentication HTTP {last_http_error or 'error'}")
 
 
+def probe_pocketbase_health(pb_url: str, timeout: int = 8) -> bool:
+    """Return True if PocketBase /api/health responds HTTP 200 within timeout."""
+    health_url = f"{pb_url.rstrip('/')}/api/health"
+    req = urllib.request.Request(
+        health_url,
+        headers={"User-Agent": "ontic-analytics-report/1.0"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return getattr(resp, "status", 200) == 200
+    except Exception:
+        return False
+
+
+def _default_ops_py_path() -> Path | None:
+    env_path = os.environ.get("ONTIC_OPS_PY", "").strip()
+    if env_path:
+        return Path(env_path)
+    if len(_FILE_PARENTS) > 2:
+        return _FILE_PARENTS[2] / "tools" / "ops.py"
+    return None
+
+
+def _cleanup_ops_tunnel(ops_mod: Any) -> None:
+    """Terminate any SSH tunnel subprocess opened by dynamically loaded ops.py."""
+    if ops_mod is None:
+        return
+    tunnel = getattr(ops_mod, "_tunnel", None)
+    if not isinstance(tunnel, dict):
+        return
+    proc = tunnel.get("proc")
+    if proc is None:
+        return
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=5)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+    finally:
+        tunnel["proc"] = None
+
+
+def resolve_pocketbase_url(pb_url: str) -> tuple[str, Any | None]:
+    """Probe pb_url /api/health; if unreachable, fall back to ops.py api_base('floor')."""
+    base = pb_url.rstrip("/")
+    if probe_pocketbase_health(base, timeout=8):
+        return base, None
+
+    ops_path = _default_ops_py_path()
+    if ops_path is None or not ops_path.is_file():
+        return base, None
+
+    spec = importlib.util.spec_from_file_location("ontic_ops_dynamic", ops_path)
+    if spec is None or spec.loader is None:
+        return base, None
+
+    ops_mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(ops_mod)
+        tunnel_base = str(ops_mod.api_base("floor")).rstrip("/")
+        return tunnel_base, ops_mod
+    except Exception:
+        _cleanup_ops_tunnel(ops_mod)
+        return base, None
+
+
 def fetch_pocketbase_site_visits(
     config: dict[str, str],
     since_date: str,
@@ -184,52 +294,55 @@ def fetch_pocketbase_site_visits(
     per_page: int = 200,
 ) -> dict[str, Any]:
     """Fetch paginated site_visits records from PocketBase for [since_date, until_date]."""
-    pb_url = config["pb_url"].rstrip("/")
-    token = config.get("pb_token", "").strip()
-    if not token:
-        token = authenticate_pocketbase(pb_url, config["pb_email"], config["pb_password"])
+    pb_url, ops_mod = resolve_pocketbase_url(config["pb_url"])
+    try:
+        token = config.get("pb_token", "").strip()
+        if not token:
+            token = authenticate_pocketbase(pb_url, config["pb_email"], config["pb_password"])
 
-    filter_expr = f"created>='{since_date} 00:00:00' && created<='{until_date} 23:59:59'"
-    records: list[dict[str, Any]] = []
-    page = 1
+        filter_expr = f"created>='{since_date} 00:00:00' && created<='{until_date} 23:59:59'"
+        records: list[dict[str, Any]] = []
+        page = 1
 
-    while True:
-        query = urllib.parse.urlencode(
-            {
-                "filter": filter_expr,
-                "sort": "-created",
-                "perPage": per_page,
-                "page": page,
-            }
-        )
-        url = f"{pb_url}/api/collections/site_visits/records?{query}"
-        try:
-            resp = _http_json_request(
-                url,
-                method="GET",
-                headers={"Authorization": f"Bearer {token}"},
+        while True:
+            query = urllib.parse.urlencode(
+                {
+                    "filter": filter_expr,
+                    "sort": "-created",
+                    "perPage": per_page,
+                    "page": page,
+                }
             )
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"PocketBase site_visits HTTP {exc.code}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"PocketBase site_visits network error: {exc.reason}") from exc
+            url = f"{pb_url}/api/collections/site_visits/records?{query}"
+            try:
+                resp = _http_json_request(
+                    url,
+                    method="GET",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+            except urllib.error.HTTPError as exc:
+                raise RuntimeError(f"PocketBase site_visits HTTP {exc.code}") from exc
+            except urllib.error.URLError as exc:
+                raise RuntimeError(f"PocketBase site_visits network error: {exc.reason}") from exc
 
-        items = resp.get("items") or []
-        if not isinstance(items, list):
-            break
-        records.extend(items)
+            items = resp.get("items") or []
+            if not isinstance(items, list):
+                break
+            records.extend(items)
 
-        total_pages = int(resp.get("totalPages") or 1)
-        if page >= total_pages or not items:
-            break
-        page += 1
+            total_pages = int(resp.get("totalPages") or 1)
+            if page >= total_pages or not items:
+                break
+            page += 1
 
-    return {
-        "source": "pocketbase",
-        "since_date": since_date,
-        "until_date": until_date,
-        "records": records,
-    }
+        return {
+            "source": "pocketbase",
+            "since_date": since_date,
+            "until_date": until_date,
+            "records": records,
+        }
+    finally:
+        _cleanup_ops_tunnel(ops_mod)
 
 
 def build_graphql_payload(zone_id: str, since_date: str, until_date: str) -> dict[str, Any]:
@@ -645,6 +758,67 @@ def resolve_smtp_config(env_file: Path | None = None) -> tuple[dict[str, str] | 
     }, []
 
 
+def resolve_resend_config(env_file: Path | None = None) -> tuple[str, str]:
+    """Resolve Resend API key (env or Keychain) and sender address."""
+    vals = _resolve_env_map(("RESEND_API_KEY", "RESEND_FROM", "DEBATE_MAIL_FROM"), env_file=env_file)
+    api_key = vals["RESEND_API_KEY"]
+    if not api_key:
+        _, kc_key = kc_get(KC_RESEND_SERVICE)
+        api_key = (kc_key or "").strip()
+    from_addr = vals["RESEND_FROM"] or vals["DEBATE_MAIL_FROM"] or DEFAULT_RESEND_FROM
+    return api_key, from_addr
+
+
+def send_email_resend(
+    api_key: str,
+    from_addr: str,
+    to_addr: str,
+    subject: str,
+    text_body: str,
+    html_body: str,
+) -> dict[str, Any]:
+    """Send report email via Resend HTTP API using stdlib urllib."""
+    payload = {
+        "from": from_addr,
+        "to": [to_addr],
+        "subject": subject,
+        "text": text_body,
+        "html": html_body,
+    }
+    req = urllib.request.Request(
+        RESEND_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "ontic-analytics/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status = getattr(resp, "status", 200)
+            if status in (200, 201):
+                return {"email_status": "sent", "email_provider": "resend", "email_to": to_addr}
+            return {
+                "email_status": "error",
+                "email_provider": "resend",
+                "email_error": f"HTTP {status}",
+            }
+    except urllib.error.HTTPError as exc:
+        return {
+            "email_status": "error",
+            "email_provider": "resend",
+            "email_error": f"HTTP {exc.code}",
+        }
+    except Exception as exc:
+        return {
+            "email_status": "error",
+            "email_provider": "resend",
+            "email_error": f"{type(exc).__name__}",
+        }
+
+
 def send_report_email(
     to_addr: str,
     subject: str,
@@ -652,7 +826,18 @@ def send_report_email(
     html_body: str,
     env_file: Path | None = None,
 ) -> dict[str, Any]:
-    """Send multipart plain+HTML report email; degrade gracefully if SMTP config is missing."""
+    """Send multipart plain+HTML report email; prefer Resend API, fall back to SMTP."""
+    resend_key, resend_from = resolve_resend_config(env_file=env_file)
+    if resend_key:
+        return send_email_resend(
+            api_key=resend_key,
+            from_addr=resend_from,
+            to_addr=to_addr,
+            subject=subject,
+            text_body=text_body,
+            html_body=html_body,
+        )
+
     smtp_cfg, missing = resolve_smtp_config(env_file=env_file)
     if smtp_cfg is None:
         return {"email_status": "config_missing", "email_missing": missing}
@@ -678,9 +863,9 @@ def send_report_email(
             with smtplib.SMTP_SSL(host, port, timeout=15) as server:
                 server.login(smtp_cfg["user"], smtp_cfg["pass"])
                 server.send_message(msg)
-        return {"email_status": "sent", "email_to": to_addr}
+        return {"email_status": "sent", "email_provider": "smtp", "email_to": to_addr}
     except Exception as exc:
-        return {"email_status": "error", "email_error": f"{type(exc).__name__}"}
+        return {"email_status": "error", "email_provider": "smtp", "email_error": f"{type(exc).__name__}"}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
