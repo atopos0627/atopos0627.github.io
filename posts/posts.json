@@ -1,5 +1,22 @@
 [
   {
+    "title": "为什么大模型总把“不要泄露密码”当成攻击？——从 30 行零依赖实验到反事实双胞胎训练",
+    "date": "2027-01-01",
+    "summary": "用一个 30 行纯 Python 零依赖实验复现安全 AI 最隐蔽的翻车现场：把安全提醒误判成密码窃取。结合我们微调 35B 安全大模型的真实评测数据，拆解为什么「反事实双胞胎对」能把误报率直接砍半，以及为什么生产级 AI 安全系统必须把「建议权」与「否决权」彻底分离。",
+    "title_en": "Why LLMs Flag \"Don't Share Your Password\" as an Attack — From a 30-Line Experiment to Counterfactual Twin Training",
+    "summary_en": "A 30-line zero-dependency Python experiment reproduces a subtle failure mode in security AI: flagging safety warnings as credential theft. Using real 35B security LLM fine-tuning benchmarks, we show how counterfactual twin pairs halve false positives and why advisory and veto powers must stay separate. Chinese original.",
+    "category": "AI安全",
+    "tags": [
+      "AI安全",
+      "大模型微调",
+      "反事实训练",
+      "工程实践",
+      "KindAI"
+    ],
+    "link": "/posts/why-llms-flag-dont-share-password-counterfactual-twins/",
+    "slug": "why-llms-flag-dont-share-password-counterfactual-twins"
+  },
+  {
     "title": "密码学里程碑：MD5 + SHA-1 首个同步碰撞诞生——深度拆解 dualcoll 论文与工程启示",
     "date": "2027-01-01",
     "summary": "Kevin P. Dyer 刚刚开源了 dualcoll，首次构造出同时碰撞 MD5 与 SHA-1 的真实文件对（如 2017 年 SHAttered PDF 仅需不到 20 秒扩展）。本文深度拆解其「相同后缀 Type-3 近碰撞抵消」实现细节、行业价值与对旧系统加密升级的警示。",
