@@ -543,4 +543,5 @@
         renderAllComments();
       });
   }
+  document.dispatchEvent(new Event('ontic-engage-ready'));
 })();

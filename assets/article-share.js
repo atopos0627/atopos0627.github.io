@@ -1,108 +1,85 @@
-// Article sharing UI. Poster code and QR dependencies load only after a share action.
+// Article poster controls for both modern articles and archived Hexo posts.
 (function () {
-  var article = document.querySelector('.article, article.post');
-  var body = document.querySelector('.article .body, article.post [itemprop="articleBody"]');
-  if (!article || !body || article.getAttribute('data-share-ready')) return;
-  article.setAttribute('data-share-ready', 'true');
+  const article = document.querySelector('.article, article.post');
+  const body = article?.querySelector('.body, [itemprop="articleBody"]');
+  if (!body || article.hasAttribute('data-share-ready')) return;
+  article.setAttribute('data-share-ready', '');
+  const base = new URL('.', document.currentScript.src);
+  const stylesheet = document.createElement('link');
+  stylesheet.rel = 'stylesheet';
+  stylesheet.href = '/assets/article-poster.css';
+  document.head.append(stylesheet);
 
-  var titleNode = article.querySelector('h1, [itemprop="headline"]');
-  var dateNode = article.querySelector('time[datetime], [itemprop="datePublished"]');
-  var title = titleNode ? titleNode.textContent.trim() : document.title.split(' · ')[0];
-  var date = dateNode ? (dateNode.getAttribute('datetime') || dateNode.getAttribute('content') || dateNode.textContent).trim() : '';
-  var canonical = document.querySelector('link[rel="canonical"]');
-  var url = canonical ? canonical.href : location.href.split('#')[0];
-  var summaryNode = body.querySelector('p');
-  var summary = summaryNode ? summaryNode.textContent.replace(/^导语：\s*/, '').trim() : '';
-  var posterPromise;
+  function button(label, handler) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'engage-btn editorial-button';
+    el.textContent = label;
+    el.addEventListener('click', handler);
+    return el;
+  }
 
-  function loadPoster() {
-    if (!posterPromise) posterPromise = new Promise(function (resolve, reject) {
-      if (window.onticPoster && window.onticPoster.showArticle) return resolve(window.onticPoster);
-      var script = document.createElement('script');
-      script.src = '/assets/poster.js';
-      script.onload = function () {
-        if (window.onticPoster && window.onticPoster.showArticle) resolve(window.onticPoster);
-        else reject(new Error('poster.js did not expose showArticle'));
-      };
-      script.onerror = function () { posterPromise = null; reject(new Error('poster.js failed to load')); };
-      document.head.appendChild(script);
+  let dependencies;
+  function load(src) {
+    return new Promise((resolve, reject) => {
+      const el = document.createElement('script');
+      el.src = src;
+      el.onload = resolve;
+      el.onerror = () => { el.remove(); reject(new Error('Script unavailable')); };
+      document.head.append(el);
     });
-    return posterPromise;
   }
-
-  function makeButton(text, className) {
-    var button = document.createElement('button');
-    button.type = 'button'; button.className = className; button.textContent = text;
-    return button;
+  function prepare() {
+    return dependencies ||= Promise.all([
+      window.qrcode || load('/assets/vendor/qrcode-generator-1.4.4.js'),
+      window.onticArticlePoster || load(new URL('article-poster.js', base))
+    ]).catch(error => {
+      dependencies = null;
+      throw error;
+    });
   }
-
-  var share = makeButton('生成分享图', 'btn article-share-button');
-  share.addEventListener('click', function () {
-    loadPoster().then(function (poster) {
-      poster.showArticle({ kind: 'article', title: title, date: date, summary: summary, url: url });
-    }).catch(function () { showNotice('分享图加载失败，请稍后重试。'); });
-  });
-  var controls = document.createElement('div');
-  controls.className = 'article-share-controls';
-  controls.appendChild(share);
-  if (titleNode && titleNode.parentNode) titleNode.parentNode.insertBefore(controls, titleNode.nextSibling);
-
-  var selectionButton = makeButton('划线分享', 'btn article-selection-button');
-  selectionButton.hidden = true;
-  document.body.appendChild(selectionButton);
-  selectionButton.addEventListener('mousedown', function (event) { event.preventDefault(); });
-  selectionButton.addEventListener('click', function () {
-    var quote = window.getSelection().toString().trim();
-    if (!quote) return;
-    selectionButton.hidden = true;
-    loadPoster().then(function (poster) {
-      poster.showArticle({ kind: 'quote', title: title, date: date, quote: quote, url: url });
-    }).catch(function () { showNotice('分享图加载失败，请稍后重试。'); });
-  });
-
-  var hideTimer;
-  function selectionInsideArticle() {
-    var selection = window.getSelection();
-    if (!selection || selection.isCollapsed) return null;
-    var text = selection.toString().trim();
-    if (Array.from(text).length < 4 || !selection.rangeCount) return null;
-    var range = selection.getRangeAt(0);
-    if (!body.contains(range.commonAncestorContainer)) return null;
-    return range;
-  }
-  function positionSelectionButton() {
-    window.clearTimeout(hideTimer);
-    var range = selectionInsideArticle();
-    if (!range) { selectionButton.hidden = true; return; }
-    var rect = range.getBoundingClientRect();
-    if (!rect.width && !rect.height) { selectionButton.hidden = true; return; }
-    selectionButton.hidden = false;
-    var left = Math.max(8, Math.min(window.innerWidth - selectionButton.offsetWidth - 8, rect.left + rect.width / 2 - selectionButton.offsetWidth / 2));
-    var top = rect.top - selectionButton.offsetHeight - 10;
-    if (top < 8) top = rect.bottom + 10;
-    selectionButton.style.left = left + 'px';
-    selectionButton.style.top = Math.min(window.innerHeight - selectionButton.offsetHeight - 8, top) + 'px';
-  }
-  document.addEventListener('selectionchange', function () {
-    window.clearTimeout(hideTimer);
-    hideTimer = window.setTimeout(positionSelectionButton, 80);
-  });
-  body.addEventListener('mouseup', function () { window.setTimeout(positionSelectionButton, 0); });
-  document.addEventListener('mousedown', function (event) {
-    if (event.target !== selectionButton && !selectionButton.contains(event.target)) selectionButton.hidden = true;
-  });
-  window.addEventListener('resize', function () { if (!selectionButton.hidden) positionSelectionButton(); });
-  window.addEventListener('scroll', function () { if (!selectionButton.hidden) positionSelectionButton(); }, true);
-
-  function showNotice(message) {
-    var notice = document.querySelector('.article-share-notice');
-    if (!notice) {
-      notice = document.createElement('div');
-      notice.className = 'article-share-notice';
-      notice.setAttribute('role', 'status');
-      document.body.appendChild(notice);
+  // Keep both dependencies in memory so an open article can share while offline.
+  prepare().catch(() => {});
+  async function open(trigger, quote) {
+    trigger.disabled = true;
+    try {
+      await prepare();
+      window.onticArticlePoster(article, body, quote, trigger);
+    } catch {
+      status.textContent = '海报加载失败，请再点一次生成海报。';
+    } finally {
+      trigger.disabled = false;
     }
-    notice.textContent = message;
-    window.setTimeout(function () { notice.remove(); }, 3000);
   }
+  const share = button('生成海报', () => open(share, ''));
+  const status = document.createElement('span');
+  status.setAttribute('role', 'status');
+  function place() {
+    const bar = document.querySelector('.engage-actions-group, .engage-tip-card');
+    if (bar) bar.append(share, status);
+    else body.before(share, status);
+  }
+  place();
+  document.addEventListener('DOMContentLoaded', place, { once: true });
+  document.addEventListener('ontic-engage-ready', place, { once: true });
+
+  if (document.querySelector('.engage-actions-group') && !article.hasAttribute('data-article-image-share')) return;
+  let quote = '';
+  const selection = button('划线分享', () => { if (quote) open(selection, quote); });
+  selection.classList.add('editorial-selection');
+  selection.hidden = true;
+  document.body.append(selection);
+  selection.addEventListener('pointerdown', event => event.preventDefault());
+  function update() {
+    const sel = window.getSelection();
+    const range = sel.rangeCount && sel.getRangeAt(0);
+    quote = range && body.contains(range.commonAncestorContainer) ? sel.toString().trim() : '';
+    selection.hidden = !quote || Boolean(document.querySelector('.editorial-dialog[open]'));
+    if (selection.hidden) return;
+    const rect = range.getBoundingClientRect();
+    selection.style.left = Math.max(8, Math.min(innerWidth - selection.offsetWidth - 8, rect.left)) + 'px';
+    selection.style.top = Math.max(8, Math.min(innerHeight - selection.offsetHeight - 8, rect.bottom + 6)) + 'px';
+  }
+  document.addEventListener('selectionchange', update);
+  window.addEventListener('scroll', update, { passive: true });
 })();
