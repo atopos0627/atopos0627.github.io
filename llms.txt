@@ -12,5 +12,6 @@
 - 联系邮箱：happydsz0627@gmail.com
 
 ## 文章
+- 2027-01-01《密码学里程碑：MD5 + SHA-1 首个同步碰撞诞生——深度拆解 dualcoll 论文与工程启示》：Kevin P. Dyer 刚刚开源了 dualcoll，首次构造出同时碰撞 MD5 与 SHA-1 的真实文件对（如 2017 年 SHAttered PDF 仅需不到 20 秒扩展）。本文深度拆解其「相同后缀 Type-3 近碰撞抵消」实现细节、行业价值与对旧系统加密升级的警示。 https://ontic.top/posts/md5-sha1-first-simultaneous-collision-dualcoll/
 - 2026-12-06《训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条》：从本地 Mac 跑崩出乱码，到 Colab L4 上零 NaN 收敛至 eval_loss 1.1744，再到真题实测发现跨量化偏移与标准张冠李戴——一次合规小模型微调的真实复盘与架构转向。 https://ontic.top/posts/stop-memorizing-laws-8b-finetune/
 - 2021-10-28《NSA 力推的双椭圆曲线算法存在后门吗？》：从数字世界中的后门案例谈起，梳理 Dual_EC_DRBG 后门的发展脉络，并简述其原理与密码学算法安全问题。 https://ontic.top/posts/nsa-dual-ec-drbg/

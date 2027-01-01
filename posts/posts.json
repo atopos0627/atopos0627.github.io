@@ -1,5 +1,22 @@
 [
   {
+    "title": "密码学里程碑：MD5 + SHA-1 首个同步碰撞诞生——深度拆解 dualcoll 论文与工程启示",
+    "date": "2027-01-01",
+    "summary": "Kevin P. Dyer 刚刚开源了 dualcoll，首次构造出同时碰撞 MD5 与 SHA-1 的真实文件对（如 2017 年 SHAttered PDF 仅需不到 20 秒扩展）。本文深度拆解其「相同后缀 Type-3 近碰撞抵消」实现细节、行业价值与对旧系统加密升级的警示。",
+    "title_en": "Cryptographic Milestone: The First Simultaneous MD5 + SHA-1 Collision — Deep Dive into dualcoll",
+    "summary_en": "Kevin P. Dyer open-sourced dualcoll, constructing the first real file pairs colliding both MD5 and SHA-1 simultaneously (extending 2017 SHAttered PDFs in under 20 seconds on a 16-core CPU). A deep dive into its identical-suffix Type-3 near-collision technique and migration takeaways. Chinese original.",
+    "category": "密码学",
+    "tags": [
+      "密码学",
+      "MD5",
+      "SHA-1",
+      "安全研究",
+      "AI辅助科研"
+    ],
+    "link": "/posts/md5-sha1-first-simultaneous-collision-dualcoll/",
+    "slug": "md5-sha1-first-simultaneous-collision-dualcoll"
+  },
+  {
     "title": "训完 6.5 万条合规数据后，我决定不再让 8B 模型背法条",
     "date": "2026-12-06",
     "summary": "从本地 Mac 跑崩出乱码，到 Colab L4 上零 NaN 收敛至 eval_loss 1.1744，再到真题实测发现跨量化偏移与标准张冠李戴——一次合规小模型微调的真实复盘与架构转向。",
